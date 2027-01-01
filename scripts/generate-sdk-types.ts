@@ -211,6 +211,9 @@ const EXPORT_ORDER = [
   'SDKToolUseSummaryMessageSchema',
   'SDKElicitationCompleteMessageSchema',
   'SDKPromptSuggestionMessageSchema',
+  // Execution kernel projection
+  'SDKExecutionSnapshotMessageSchema',
+  'SDKExecutionEventMessageSchema',
   // Session
   'SDKSessionInfoSchema',
   'SDKMessageSchema',

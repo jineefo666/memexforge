@@ -30,6 +30,7 @@ final class BridgeClient {
     List<BridgeTranscriptMessage> transcript = const [],
     List<BridgeAttachment> attachments = const [],
     BridgeProviderConfig? provider,
+    BridgeProviderConfig? visionProvider,
   }) {
     _transport.send(
       encodeStartMessage(
@@ -44,6 +45,7 @@ final class BridgeClient {
         transcript: transcript,
         attachments: attachments,
         provider: provider,
+        visionProvider: visionProvider,
       ),
     );
   }

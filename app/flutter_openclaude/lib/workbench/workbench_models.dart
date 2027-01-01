@@ -804,6 +804,38 @@ final class ProviderSettings {
   }
 }
 
+final class VisionProviderSettings {
+  const VisionProviderSettings({
+    required this.enabled,
+    required this.providerName,
+    required this.modelName,
+    required this.baseUrl,
+    required this.apiKeyConfigured,
+  });
+
+  final bool enabled;
+  final String providerName;
+  final String modelName;
+  final String baseUrl;
+  final bool apiKeyConfigured;
+
+  VisionProviderSettings copyWith({
+    bool? enabled,
+    String? providerName,
+    String? modelName,
+    String? baseUrl,
+    bool? apiKeyConfigured,
+  }) {
+    return VisionProviderSettings(
+      enabled: enabled ?? this.enabled,
+      providerName: providerName ?? this.providerName,
+      modelName: modelName ?? this.modelName,
+      baseUrl: baseUrl ?? this.baseUrl,
+      apiKeyConfigured: apiKeyConfigured ?? this.apiKeyConfigured,
+    );
+  }
+}
+
 final class ProviderConnectionRequest {
   const ProviderConnectionRequest({
     required this.providerName,
@@ -902,6 +934,7 @@ final class WorkbenchState {
     required this.bridgeLaunchStatus,
     required this.diagnosticsReportCopyStatus,
     required this.provider,
+    required this.visionProvider,
     required this.personal,
     required this.knowledgeIndex,
     required this.inspector,
@@ -930,6 +963,7 @@ final class WorkbenchState {
   final BridgeLaunchStatus bridgeLaunchStatus;
   final DiagnosticsReportCopyStatus diagnosticsReportCopyStatus;
   final ProviderSettings provider;
+  final VisionProviderSettings visionProvider;
   final PersonalSettings personal;
   final KnowledgeIndexState knowledgeIndex;
   final InspectorSelection inspector;
@@ -984,6 +1018,7 @@ final class WorkbenchState {
     BridgeLaunchStatus? bridgeLaunchStatus,
     DiagnosticsReportCopyStatus? diagnosticsReportCopyStatus,
     ProviderSettings? provider,
+    VisionProviderSettings? visionProvider,
     PersonalSettings? personal,
     KnowledgeIndexState? knowledgeIndex,
     InspectorSelection? inspector,
@@ -1015,6 +1050,7 @@ final class WorkbenchState {
       diagnosticsReportCopyStatus:
           diagnosticsReportCopyStatus ?? this.diagnosticsReportCopyStatus,
       provider: provider ?? this.provider,
+      visionProvider: visionProvider ?? this.visionProvider,
       personal: personal ?? this.personal,
       knowledgeIndex: knowledgeIndex ?? this.knowledgeIndex,
       inspector: inspector ?? this.inspector,
@@ -1071,6 +1107,13 @@ WorkbenchState createInitialWorkbenchState() {
       modelName: 'gpt-5.5',
       baseUrl: 'https://api.openai.com/v1',
       bridgeUrl: bridgeUrl,
+      apiKeyConfigured: false,
+    ),
+    visionProvider: const VisionProviderSettings(
+      enabled: false,
+      providerName: 'Vision OpenAI Compatible',
+      modelName: 'qwen-vl-max',
+      baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
       apiKeyConfigured: false,
     ),
     personal: PersonalSettings(

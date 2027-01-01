@@ -13,6 +13,7 @@ void main() {
     expect(state.provider.providerName, isNotEmpty);
     expect(state.provider.modelName, 'gpt-5.5');
     expect(state.provider.baseUrl, 'https://api.openai.com/v1');
+    expect(state.visionProvider.enabled, isFalse);
     expect(state.personal.displayName, isNotEmpty);
     expect(state.personal.thinkingModeEnabled, isTrue);
     expect(state.sessions.single.title, 'New chat');
@@ -99,6 +100,35 @@ void main() {
     );
 
     expect(restored.personal.thinkingModeEnabled, isFalse);
+  });
+
+  test('persisted state preserves vision provider settings', () {
+    final state = createInitialWorkbenchState().copyWith(
+      visionProvider: const VisionProviderSettings(
+        enabled: true,
+        providerName: 'Vision OpenAI Compatible',
+        modelName: 'qwen-vl-max',
+        baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
+        apiKeyConfigured: true,
+      ),
+    );
+
+    final snapshot = encodePersistedWorkbenchState(
+      state: state,
+      apiKeysByRoute: const {},
+    );
+    final restored = decodePersistedWorkbenchState(
+      snapshot: snapshot,
+      fallback: createInitialWorkbenchState(),
+    );
+
+    expect(restored.visionProvider.enabled, isTrue);
+    expect(restored.visionProvider.modelName, 'qwen-vl-max');
+    expect(
+      restored.visionProvider.baseUrl,
+      'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
+    );
+    expect(restored.visionProvider.apiKeyConfigured, isTrue);
   });
 
   test('persisted messages preserve attachment metadata', () {

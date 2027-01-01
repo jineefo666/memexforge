@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
 
+import 'asset_reference_chips.dart';
 import 'workbench_models.dart';
 
 class MessageBubble extends StatefulWidget {
@@ -133,6 +134,11 @@ class _MessageBubbleState extends State<MessageBubble> {
                         _MessageAttachmentRow(
                           attachments: widget.message.attachments,
                         ),
+                      ],
+                      if (extractAssetReferences(widget.message.content)
+                          .isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        AssetReferenceChips(text: widget.message.content),
                       ],
                       if (!isUser && widget.message.tokenUsage != null) ...[
                         const SizedBox(height: 10),

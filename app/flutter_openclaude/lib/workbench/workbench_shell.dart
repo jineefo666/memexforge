@@ -41,8 +41,10 @@ class WorkbenchShell extends StatefulWidget {
     this.onLearningCandidateAccepted,
     this.onLearningCandidateDismissed,
     this.onProviderChanged,
+    this.onVisionProviderChanged,
     this.onApiKeySubmitted,
     this.onTestConnection,
+    this.onTestVisionConnection,
     this.onPersonalChanged,
     this.onKnowledgeIndexRequested,
     this.onRetrievalEvaluationRequested,
@@ -83,8 +85,10 @@ class WorkbenchShell extends StatefulWidget {
   final ValueChanged<String>? onLearningCandidateAccepted;
   final ValueChanged<String>? onLearningCandidateDismissed;
   final ValueChanged<ProviderSettings>? onProviderChanged;
+  final ValueChanged<VisionProviderSettings>? onVisionProviderChanged;
   final ValueChanged<String>? onApiKeySubmitted;
   final ValueChanged<ProviderConnectionRequest>? onTestConnection;
+  final ValueChanged<ProviderConnectionRequest>? onTestVisionConnection;
   final ValueChanged<PersonalSettings>? onPersonalChanged;
   final ValueChanged<KnowledgeIndexRequest>? onKnowledgeIndexRequested;
   final VoidCallback? onRetrievalEvaluationRequested;
@@ -235,8 +239,10 @@ class _WorkbenchShellState extends State<WorkbenchShell> {
             onLearningCandidateAccepted: widget.onLearningCandidateAccepted,
             onLearningCandidateDismissed: widget.onLearningCandidateDismissed,
             onProviderChanged: widget.onProviderChanged,
+            onVisionProviderChanged: widget.onVisionProviderChanged,
             onApiKeySubmitted: widget.onApiKeySubmitted,
             onTestConnection: widget.onTestConnection,
+            onTestVisionConnection: widget.onTestVisionConnection,
             onPersonalChanged: widget.onPersonalChanged,
             onKnowledgeIndexRequested: widget.onKnowledgeIndexRequested,
             onRetrievalEvaluationRequested:
@@ -278,8 +284,10 @@ class _MainWorkspace extends StatelessWidget {
     this.onLearningCandidateAccepted,
     this.onLearningCandidateDismissed,
     this.onProviderChanged,
+    this.onVisionProviderChanged,
     this.onApiKeySubmitted,
     this.onTestConnection,
+    this.onTestVisionConnection,
     this.onPersonalChanged,
     this.onKnowledgeIndexRequested,
     this.onRetrievalEvaluationRequested,
@@ -313,8 +321,10 @@ class _MainWorkspace extends StatelessWidget {
   final ValueChanged<String>? onLearningCandidateAccepted;
   final ValueChanged<String>? onLearningCandidateDismissed;
   final ValueChanged<ProviderSettings>? onProviderChanged;
+  final ValueChanged<VisionProviderSettings>? onVisionProviderChanged;
   final ValueChanged<String>? onApiKeySubmitted;
   final ValueChanged<ProviderConnectionRequest>? onTestConnection;
+  final ValueChanged<ProviderConnectionRequest>? onTestVisionConnection;
   final ValueChanged<PersonalSettings>? onPersonalChanged;
   final ValueChanged<KnowledgeIndexRequest>? onKnowledgeIndexRequested;
   final VoidCallback? onRetrievalEvaluationRequested;
@@ -340,9 +350,13 @@ class _MainWorkspace extends StatelessWidget {
     return switch (state.destination) {
       WorkbenchDestination.providers => ProviderSettingsPanel(
         settings: state.provider,
+        visionSettings: state.visionProvider,
         onChanged: onProviderChanged,
+        onVisionChanged: onVisionProviderChanged,
         onApiKeySubmitted: onApiKeySubmitted,
         onTestConnection: onTestConnection,
+        onTestVisionConnection: onTestVisionConnection,
+        errorMessage: state.errorMessage,
       ),
       WorkbenchDestination.settings => PersonalSettingsPanel(
         settings: state.personal,

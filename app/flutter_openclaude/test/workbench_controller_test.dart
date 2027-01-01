@@ -252,42 +252,57 @@ void main() {
     controller.dispose();
   });
 
-  test('sendMessage blocks image attachments for known text-only models', () {
-    final transport = FakeBridgeTransport();
-    final controller = WorkbenchController(
-      bridgeClient: BridgeClient(transport),
-      initialState: createInitialWorkbenchState().copyWith(
-        connectionStatus: ConnectionStatus.connected,
-        provider: createInitialWorkbenchState().provider.copyWith(
-          providerName: 'OpenAI Compatible',
-          modelName: 'deepseek-v4-pro',
-          baseUrl: 'https://api.deepseek.com/v1',
+  for (final provider in [
+    (
+      providerName: 'OpenAI Compatible',
+      modelName: 'deepseek-v4-pro',
+      baseUrl: 'https://api.deepseek.com/v1',
+    ),
+    (
+      providerName: 'Z.AI GLM',
+      modelName: 'glm-5.2',
+      baseUrl: 'https://api.z.ai/api/coding/paas/v4',
+    ),
+  ]) {
+    test('sendMessage blocks image attachments for ${provider.modelName}', () {
+      final transport = FakeBridgeTransport();
+      final controller = WorkbenchController(
+        bridgeClient: BridgeClient(transport),
+        initialState: createInitialWorkbenchState().copyWith(
+          connectionStatus: ConnectionStatus.connected,
+          provider: createInitialWorkbenchState().provider.copyWith(
+            providerName: provider.providerName,
+            modelName: provider.modelName,
+            baseUrl: provider.baseUrl,
+          ),
         ),
-      ),
-    );
+      );
 
-    controller.sendMessage(
-      'Analyze this screenshot',
-      attachments: const [
-        ChatAttachment(
-          id: 'attachment-1',
-          name: 'screenshot.png',
-          mimeType: 'image/png',
-          sizeBytes: 4,
-          kind: ChatAttachmentKind.image,
-          dataBase64: 'ZmFrZQ==',
-        ),
-      ],
-    );
+      controller.sendMessage(
+        'Analyze this screenshot',
+        attachments: const [
+          ChatAttachment(
+            id: 'attachment-1',
+            name: 'screenshot.png',
+            mimeType: 'image/png',
+            sizeBytes: 4,
+            kind: ChatAttachmentKind.image,
+            dataBase64: 'ZmFrZQ==',
+          ),
+        ],
+      );
 
-    expect(transport.sent, isEmpty);
-    expect(controller.state.isStreaming, isFalse);
-    expect(controller.state.connectionStatus, ConnectionStatus.error);
-    expect(controller.state.errorMessage, contains('does not support images'));
+      expect(transport.sent, isEmpty);
+      expect(controller.state.isStreaming, isFalse);
+      expect(controller.state.connectionStatus, ConnectionStatus.error);
+      expect(
+        controller.state.errorMessage,
+        contains('does not support images'),
+      );
 
-    controller.dispose();
-  });
-
+      controller.dispose();
+    });
+  }
   test('sendMessage expands enabled slash skill commands for the bridge', () {
     final transport = FakeBridgeTransport();
     final controller = WorkbenchController(
@@ -1405,6 +1420,61 @@ void main() {
     controller.dispose();
   });
 
+  test('sendMessage retries once when the bridge never responds', () async {
+    final initialTransport = FakeBridgeTransport();
+    final scheduler = FakeDelayedScheduler();
+    final createdTransports = <FakeBridgeTransport>[];
+    final controller = WorkbenchController(
+      bridgeClient: BridgeClient(initialTransport),
+      createBridgeClient: (_) {
+        final transport = FakeBridgeTransport();
+        createdTransports.add(transport);
+        return BridgeClient(transport);
+      },
+      scheduleDelayedTask: scheduler.call,
+      initialState: createInitialWorkbenchState().copyWith(
+        connectionStatus: ConnectionStatus.connected,
+      ),
+    );
+
+    controller.sendMessage('Recover this request');
+
+    expect(initialTransport.sent, hasLength(1));
+    expect(controller.state.messages, hasLength(1));
+    expect(scheduler.delays, [const Duration(seconds: 45)]);
+
+    scheduler.callbacks.single();
+
+    expect(controller.state.connectionStatus, ConnectionStatus.connecting);
+    expect(controller.state.isStreaming, isTrue);
+    expect(createdTransports, hasLength(1));
+
+    createdTransports.single.incoming.add(
+      '{"type":"hello","protocolVersion":1}',
+    );
+    await flushBridgeMessages();
+
+    final retry =
+        jsonDecode(createdTransports.single.sent.single)
+            as Map<String, dynamic>;
+    expect(retry['type'], 'start');
+    expect(retry['requestId'], 'ui-request-1');
+    expect(controller.state.messages, hasLength(1));
+
+    createdTransports.single.incoming.add(
+      '{"type":"sdk_message","requestId":"ui-request-1","sessionId":"sdk-session-1","message":{"type":"result","result":"Recovered"}}',
+    );
+    await flushBridgeMessages();
+
+    expect(controller.state.isStreaming, isFalse);
+    expect(controller.state.messages.map((message) => message.content), [
+      'Recover this request',
+      'Recovered',
+    ]);
+
+    controller.dispose();
+  });
+
   test('startLocalBridge launches desktop bridge and reconnects', () async {
     final createdUrls = <String>[];
     final launcher = FakeBridgeProcessLauncher();
@@ -2473,6 +2543,46 @@ void main() {
     },
   );
 
+  test('updateProvider restores configured state for saved route keys', () {
+    final controller = WorkbenchController(
+      initialState: createInitialWorkbenchState(),
+    );
+
+    controller.updateProvider(
+      createInitialWorkbenchState().provider.copyWith(
+        providerName: 'OpenAI Compatible',
+        modelName: 'deepseek-v4-pro',
+        baseUrl: 'https://api.deepseek.com/v1',
+      ),
+    );
+    controller.submitApiKey('sk-deepseek');
+    controller.updateProvider(
+      createInitialWorkbenchState().provider.copyWith(
+        providerName: 'Z.AI GLM',
+        modelName: 'glm-5.2',
+        baseUrl: 'https://api.z.ai/api/coding/paas/v4',
+      ),
+    );
+
+    expect(controller.connectionRequestForCurrentProvider(), isNull);
+
+    controller.updateProvider(
+      createInitialWorkbenchState().provider.copyWith(
+        providerName: 'OpenAI Compatible',
+        modelName: 'deepseek-v4-pro',
+        baseUrl: 'https://api.deepseek.com/v1',
+      ),
+    );
+
+    expect(controller.state.provider.apiKeyConfigured, isTrue);
+    expect(
+      controller.connectionRequestForCurrentProvider()?.apiKey,
+      'sk-deepseek',
+    );
+
+    controller.dispose();
+  });
+
   test('provider connection failure keeps api key unconfigured', () async {
     final transport = FakeBridgeTransport();
     final controller = WorkbenchController(
@@ -2571,6 +2681,50 @@ void main() {
     },
   );
 
+  test(
+    'restorePersistedState marks provider configured when route key exists',
+    () async {
+      final store = MemoryWorkbenchPersistenceStore({
+        'version': 1,
+        'activeSessionId': 'session-api',
+        'sessions': [
+          {
+            'id': 'session-api',
+            'title': 'API setup',
+            'subtitle': '/workspace/openclaude',
+            'status': 'idle',
+            'updatedLabel': 'Yesterday',
+          },
+        ],
+        'provider': {
+          'providerName': 'OpenAI Compatible',
+          'modelName': 'deepseek-v4-pro',
+          'baseUrl': 'https://api.deepseek.com/v1',
+          'bridgeUrl': 'ws://127.0.0.1:58434',
+          'apiKeyConfigured': false,
+        },
+        'apiKeysByRoute': {
+          'OpenAI Compatible::deepseek-v4-pro::https://api.deepseek.com/v1':
+              'sk-persisted',
+        },
+      });
+      final controller = WorkbenchController(
+        persistenceStore: store,
+        initialState: createInitialWorkbenchState(),
+      );
+
+      await controller.restorePersistedState();
+
+      expect(controller.state.provider.apiKeyConfigured, isTrue);
+      expect(
+        controller.connectionRequestForCurrentProvider()?.apiKey,
+        'sk-persisted',
+      );
+
+      controller.dispose();
+    },
+  );
+
   test('restores persisted messages only for the active session', () async {
     final store = MemoryWorkbenchPersistenceStore({
       'version': 1,
@@ -2624,78 +2778,75 @@ void main() {
     controller.dispose();
   });
 
-  test(
-    'restored sessions append fresh assistant replies after restart',
-    () async {
-      final store = MemoryWorkbenchPersistenceStore({
-        'version': 1,
-        'activeSessionId': 'session-api',
-        'messagesSessionId': 'session-api',
-        'sessions': [
-          {
-            'id': 'session-api',
-            'title': 'API setup',
-            'subtitle': '/workspace/openclaude',
-            'status': 'idle',
-            'updatedLabel': 'Yesterday',
-          },
-        ],
-        'messages': [
-          {
-            'id': 'ui-message-1',
-            'role': 'user',
-            'content': 'old prompt',
-            'timestampLabel': 'Yesterday',
-          },
-          {
-            'id': 'ui-message-2',
-            'role': 'assistant',
-            'content': 'old answer',
-            'timestampLabel': 'Yesterday',
-          },
-        ],
-        'provider': {
-          'providerName': 'OpenAI Compatible',
-          'modelName': 'deepseek-v4-flash',
-          'baseUrl': 'https://api.deepseek.com/v1',
-          'bridgeUrl': 'ws://127.0.0.1:58434',
-          'apiKeyConfigured': true,
+  test('restored sessions append fresh assistant replies after restart', () async {
+    final store = MemoryWorkbenchPersistenceStore({
+      'version': 1,
+      'activeSessionId': 'session-api',
+      'messagesSessionId': 'session-api',
+      'sessions': [
+        {
+          'id': 'session-api',
+          'title': 'API setup',
+          'subtitle': '/workspace/openclaude',
+          'status': 'idle',
+          'updatedLabel': 'Yesterday',
         },
-        'apiKeysByRoute': {
-          'OpenAI Compatible::deepseek-v4-flash::https://api.deepseek.com/v1':
-              'sk-persisted',
+      ],
+      'messages': [
+        {
+          'id': 'ui-message-1',
+          'role': 'user',
+          'content': 'old prompt',
+          'timestampLabel': 'Yesterday',
         },
-      });
-      final transport = FakeBridgeTransport();
-      final controller = WorkbenchController(
-        bridgeClient: BridgeClient(transport),
-        persistenceStore: store,
-        initialState: createInitialWorkbenchState().copyWith(
-          connectionStatus: ConnectionStatus.connected,
-        ),
-      );
+        {
+          'id': 'ui-message-2',
+          'role': 'assistant',
+          'content': 'old answer',
+          'timestampLabel': 'Yesterday',
+        },
+      ],
+      'provider': {
+        'providerName': 'OpenAI Compatible',
+        'modelName': 'deepseek-v4-flash',
+        'baseUrl': 'https://api.deepseek.com/v1',
+        'bridgeUrl': 'ws://127.0.0.1:58434',
+        'apiKeyConfigured': true,
+      },
+      'apiKeysByRoute': {
+        'OpenAI Compatible::deepseek-v4-flash::https://api.deepseek.com/v1':
+            'sk-persisted',
+      },
+    });
+    final transport = FakeBridgeTransport();
+    final controller = WorkbenchController(
+      bridgeClient: BridgeClient(transport),
+      persistenceStore: store,
+      initialState: createInitialWorkbenchState().copyWith(
+        connectionStatus: ConnectionStatus.connected,
+      ),
+    );
 
-      await controller.restorePersistedState();
-      controller.sendMessage('fresh prompt');
-      transport.incoming.add(
-        '{"type":"sdk_message","requestId":"ui-request-1","sessionId":"sdk-session-1","message":{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"fresh answer"}}}}',
-      );
-      transport.incoming.add(
-        '{"type":"sdk_message","requestId":"ui-request-1","sessionId":"sdk-session-1","message":{"type":"result","result":"fresh answer"}}',
-      );
-      await flushBridgeMessages();
+    await controller.restorePersistedState();
+    controller.sendMessage('fresh prompt');
+    transport.incoming.add(
+      '{"type":"sdk_message","requestId":"ui-request-1","sessionId":"sdk-session-1","message":{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"fresh answer"}}}}',
+    );
+    transport.incoming.add(
+      '{"type":"sdk_message","requestId":"ui-request-1","sessionId":"sdk-session-1","message":{"type":"result","result":"fresh answer"}}',
+    );
+    await flushBridgeMessages();
 
-      expect(controller.state.messages.map((message) => message.content), [
-        'old prompt',
-        'old answer',
-        'fresh prompt',
-        'fresh answer',
-      ]);
-      expect(controller.state.messages.last.role, MessageRole.assistant);
+    expect(controller.state.messages.map((message) => message.content), [
+      'old prompt',
+      'old answer',
+      'fresh prompt',
+      'fresh answer',
+    ]);
+    expect(controller.state.messages.last.role, MessageRole.assistant);
 
-      controller.dispose();
-    },
-  );
+    controller.dispose();
+  });
 
   test(
     'restores persisted local bridge urls without forcing the default port',
@@ -2893,6 +3044,62 @@ void main() {
 
     controller.dispose();
   });
+
+  test(
+    'sendMessage sends configured vision provider for text-only images',
+    () async {
+      final transport = FakeBridgeTransport();
+      final controller = WorkbenchController(
+        bridgeClient: BridgeClient(transport),
+        initialState: createInitialWorkbenchState().copyWith(
+          connectionStatus: ConnectionStatus.connected,
+          provider: createInitialWorkbenchState().provider.copyWith(
+            providerName: 'OpenAI Compatible',
+            modelName: 'deepseek-v4-pro',
+            baseUrl: 'https://api.deepseek.com/v1',
+          ),
+        ),
+      );
+
+      controller.testVisionProviderConnection(
+        const ProviderConnectionRequest(
+          providerName: 'Vision OpenAI Compatible',
+          modelName: 'qwen-vl-max',
+          baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
+          apiKey: 'sk-vision-secret',
+        ),
+      );
+      transport.incoming.add(
+        '{"type":"provider_connection_test_result","requestId":"ui-request-1","status":"connected","message":"Connected","durationMs":42,"checkedAt":"2026-06-30T00:00:00.000Z"}',
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      controller.sendMessage(
+        'What is in this screenshot?',
+        attachments: const [
+          ChatAttachment(
+            id: 'attachment-1',
+            name: 'screenshot.png',
+            mimeType: 'image/png',
+            sizeBytes: 4,
+            kind: ChatAttachmentKind.image,
+            dataBase64: 'ZmFrZQ==',
+          ),
+        ],
+      );
+
+      final sent = jsonDecode(transport.sent.last) as Map<String, dynamic>;
+      expect(sent['type'], 'start');
+      expect(sent['visionProvider'], {
+        'providerName': 'Vision OpenAI Compatible',
+        'modelName': 'qwen-vl-max',
+        'baseUrl': 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
+        'apiKey': 'sk-vision-secret',
+      });
+
+      controller.dispose();
+    },
+  );
 
   test('sendMessage sends disabled thinking mode when think mode is off', () {
     final transport = FakeBridgeTransport();

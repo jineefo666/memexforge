@@ -9,6 +9,7 @@ import '../bridge/bridge_protocol.dart';
 import 'app_branding.dart';
 import 'bridge_process_launcher.dart';
 import 'project_directory_picker.dart';
+import 'execution_reducer.dart';
 import 'workbench_models.dart';
 import 'workbench_persistence.dart';
 
@@ -16,6 +17,8 @@ const _redactedSecret = '********';
 const _maxAttachmentPromptCharacters = 12000;
 const _permissionDecisionAllow = 'allow';
 const _permissionDecisionAllowAll = 'allow_all';
+const _bridgeFirstResponseTimeout = Duration(seconds: 45);
+const _maxBridgeRequestRetries = 1;
 
 typedef WorkbenchBridgeClientFactory = BridgeClient Function(String bridgeUrl);
 typedef ClipboardTextWriter = Future<void> Function(String text);
@@ -42,6 +45,8 @@ final class _SlashSkillPrompt {
   final String name;
   final String request;
 }
+
+enum _ProviderConnectionTarget { primary, vision }
 
 class WorkbenchController extends ChangeNotifier {
   WorkbenchController({
@@ -77,12 +82,14 @@ class WorkbenchController extends ChangeNotifier {
   final WorkbenchPersistenceStore? _persistenceStore;
   StreamSubscription<BridgeServerMessage>? _bridgeSubscription;
   Timer? _bridgeReconnectTimer;
+  Timer? _bridgeFirstResponseTimer;
   var _disposed = false;
   _PendingBridgeStart? _pendingBridgeStart;
   WorkbenchState _state;
   final _apiKeysByRoute = <String, String>{};
   final _messagesBySessionId = <String, List<ChatMessage>>{};
   final _providerConnectionTestRequests = <String, ProviderConnectionRequest>{};
+  final _providerConnectionTestTargets = <String, _ProviderConnectionTarget>{};
   final _allowAllToolPermissionSessionIds = <String>{};
   int _messageCounter = 0;
   int _requestCounter = 0;
@@ -92,6 +99,8 @@ class WorkbenchController extends ChangeNotifier {
   int _activeStreamEventCount = 0;
   int _activeStreamTextDeltaCount = 0;
   int _activeStreamThinkingDeltaCount = 0;
+  var _activeRequestHasBridgeResponse = false;
+  var _activeBridgeRequestRetryCount = 0;
   String? _activeKnowledgeIndexRequestId;
   String? _activeContextLearnRequestId;
   String? _activeMemoryFactsRequestId;
@@ -145,11 +154,15 @@ class WorkbenchController extends ChangeNotifier {
       _messageCounter = _maxRestoredMessageCounter(
         restored.messagesBySessionId,
       );
+      final provider = _providerWithSavedApiKeyState(restored.provider);
       _state = _state.copyWith(
         sessions: restored.sessions,
         activeSessionId: restored.activeSessionId,
         messages: restored.messages,
-        provider: restored.provider,
+        provider: provider,
+        visionProvider: _visionProviderWithSavedApiKeyState(
+          restored.visionProvider,
+        ),
         personal: restored.personal,
         bridgeUrl: restored.bridgeUrl,
         setupAssistantDismissed: restored.setupAssistantDismissed,
@@ -180,7 +193,8 @@ class WorkbenchController extends ChangeNotifier {
         ? _attachmentOnlyPrompt(attachments)
         : prompt;
     if (_hasImageAttachments(attachments) &&
-        !_activeProviderSupportsImageAttachments()) {
+        !_activeProviderSupportsImageAttachments() &&
+        !_activeVisionProviderConfigured()) {
       final message = _unsupportedImageModelMessage(_state.provider.modelName);
       _state = _state.copyWith(
         isStreaming: false,
@@ -198,6 +212,8 @@ class WorkbenchController extends ChangeNotifier {
 
     final requestId = _nextRequestId();
     _activeRequestId = requestId;
+    _activeRequestHasBridgeResponse = false;
+    _activeBridgeRequestRetryCount = 0;
     _resetActiveStreamCounters();
     _resetStreamingAssistantDraft();
     final transcript = _bridgeTranscriptForMessages(_state.messages);
@@ -278,6 +294,11 @@ class WorkbenchController extends ChangeNotifier {
     }
   }
 
+  bool _activeVisionProviderConfigured() {
+    return _state.visionProvider.enabled &&
+        connectionRequestForCurrentVisionProvider() != null;
+  }
+
   String _attachmentOnlyPrompt(List<ChatAttachment> attachments) {
     return attachments.length == 1
         ? 'Review the attached file.'
@@ -318,11 +339,14 @@ class WorkbenchController extends ChangeNotifier {
   }
 
   bool _looksKnownTextOnlyRoute(String route) {
-    return route.contains('deepseek') || route.contains('coder');
+    return route.contains('deepseek') ||
+        route.contains('coder') ||
+        route.contains('glm-5.2') ||
+        route.contains('api.z.ai/api/coding');
   }
 
   String _unsupportedImageModelMessage(String modelName) {
-    return 'The selected model $modelName does not support images. Switch to a vision-capable model, then send the image again.';
+    return 'The selected model $modelName does not support images. Configure a vision model or switch to a vision-capable model, then send the image again.';
   }
 
   List<RetrievedContextItem> _attachmentContextItems(
@@ -504,11 +528,13 @@ $request
   }
 
   void _cancelActiveBridgeTurn() {
+    _cancelBridgeFirstResponseWatchdog();
     final requestId = _activeRequestId;
     if (requestId != null) {
       _bridgeClient?.interrupt(requestId);
     }
     _activeRequestId = null;
+    _activeRequestHasBridgeResponse = false;
     _resetActiveStreamCounters();
     _resetStreamingAssistantDraft();
     _pendingBridgeStart = null;
@@ -1368,8 +1394,18 @@ $request
   }
 
   void updateProvider(ProviderSettings provider) {
+    final nextProvider = provider.copyWith(bridgeUrl: _state.bridgeUrl);
     _state = _state.copyWith(
-      provider: provider.copyWith(bridgeUrl: _state.bridgeUrl),
+      provider: _providerWithSavedApiKeyState(nextProvider),
+      inspector: const InspectorSelection(kind: InspectorKind.settings),
+    );
+    notifyListeners();
+    _persistState();
+  }
+
+  void updateVisionProvider(VisionProviderSettings provider) {
+    _state = _state.copyWith(
+      visionProvider: _visionProviderWithSavedApiKeyState(provider),
       inspector: const InspectorSelection(kind: InspectorKind.settings),
     );
     notifyListeners();
@@ -1405,6 +1441,8 @@ $request
 
     final requestId = _nextRequestId();
     _providerConnectionTestRequests[requestId] = request;
+    _providerConnectionTestTargets[requestId] =
+        _ProviderConnectionTarget.primary;
     _state = _state.copyWith(
       provider: _state.provider.copyWith(
         providerName: request.providerName,
@@ -1418,6 +1456,55 @@ $request
       diagnosticLogs: _prependDiagnostic(
         DiagnosticSeverity.info,
         'Provider connection test started',
+        'Testing ${request.providerName} / ${request.modelName}.',
+      ),
+      clearErrorMessage: true,
+    );
+    bridgeClient.testProviderConnection(
+      requestId: requestId,
+      provider: BridgeProviderConfig(
+        providerName: request.providerName,
+        modelName: request.modelName,
+        baseUrl: request.baseUrl,
+        apiKey: apiKey,
+      ),
+    );
+    notifyListeners();
+    _persistState();
+  }
+
+  void testVisionProviderConnection(ProviderConnectionRequest request) {
+    final apiKey = request.apiKey.trim();
+    if (apiKey.isEmpty) return;
+    final bridgeClient = _bridgeClient;
+    if (bridgeClient == null) {
+      _state = _state.copyWith(
+        visionProvider: _state.visionProvider.copyWith(apiKeyConfigured: false),
+        connectionStatus: ConnectionStatus.error,
+        errorMessage:
+            'No app bridge is connected. Start app-bridge and reconnect.',
+      );
+      notifyListeners();
+      return;
+    }
+
+    final requestId = _nextRequestId();
+    _providerConnectionTestRequests[requestId] = request;
+    _providerConnectionTestTargets[requestId] =
+        _ProviderConnectionTarget.vision;
+    _state = _state.copyWith(
+      visionProvider: _state.visionProvider.copyWith(
+        enabled: true,
+        providerName: request.providerName,
+        modelName: request.modelName,
+        baseUrl: request.baseUrl,
+        apiKeyConfigured: false,
+      ),
+      connectionStatus: ConnectionStatus.connected,
+      inspector: const InspectorSelection(kind: InspectorKind.settings),
+      diagnosticLogs: _prependDiagnostic(
+        DiagnosticSeverity.info,
+        'Vision connection test started',
         'Testing ${request.providerName} / ${request.modelName}.',
       ),
       clearErrorMessage: true,
@@ -1449,8 +1536,44 @@ $request
     );
   }
 
+  ProviderConnectionRequest? connectionRequestForCurrentVisionProvider() {
+    final provider = _state.visionProvider;
+    if (!provider.enabled || !provider.apiKeyConfigured) return null;
+    final routeKey = _routeKeyForVisionProvider(provider);
+    final apiKey = _apiKeysByRoute[routeKey];
+    if (apiKey == null) return null;
+    return ProviderConnectionRequest(
+      providerName: provider.providerName,
+      modelName: provider.modelName,
+      baseUrl: provider.baseUrl,
+      apiKey: apiKey,
+    );
+  }
+
   String _routeKeyForProvider(ProviderSettings provider) {
     return '${provider.providerName}::${provider.modelName}::${provider.baseUrl}';
+  }
+
+  String _routeKeyForVisionProvider(VisionProviderSettings provider) {
+    return '${provider.providerName}::${provider.modelName}::${provider.baseUrl}';
+  }
+
+  ProviderSettings _providerWithSavedApiKeyState(ProviderSettings provider) {
+    return provider.copyWith(
+      apiKeyConfigured: _apiKeysByRoute.containsKey(
+        _routeKeyForProvider(provider),
+      ),
+    );
+  }
+
+  VisionProviderSettings _visionProviderWithSavedApiKeyState(
+    VisionProviderSettings provider,
+  ) {
+    return provider.copyWith(
+      apiKeyConfigured: _apiKeysByRoute.containsKey(
+        _routeKeyForVisionProvider(provider),
+      ),
+    );
   }
 
   void updatePersonal(PersonalSettings personal) {
@@ -1526,6 +1649,13 @@ $request
     notifyListeners();
   }
 
+  /// Kernel-owned execution state, rebuilt from bridge snapshots and events
+  /// rather than inferred from message text.
+  ExecutionProjectionState _executionProjection =
+      const ExecutionProjectionState();
+
+  ExecutionProjectionState get executionProjection => _executionProjection;
+
   void _handleBridgeMessage(BridgeServerMessage message) {
     switch (message) {
       case BridgeHelloMessage():
@@ -1545,6 +1675,15 @@ $request
         }
         _syncAgentEvalTraceSetting();
         _sendPendingBridgeStart();
+      case BridgeExecutionSnapshot():
+      case BridgeExecutionEvent():
+        // Kernel projection. The reducer owns ordering, deduplication, and
+        // gap handling; the controller only holds the result.
+        _executionProjection = reduceExecutionProjection(
+          _executionProjection,
+          message,
+        );
+        notifyListeners();
       case BridgeTurnTimelineMessage():
         _handleTurnTimelineMessage(message);
       case BridgeExtensionRuntimeMessage():
@@ -1778,7 +1917,9 @@ $request
   }
 
   void _handleBridgeError(Object error) {
+    _cancelBridgeFirstResponseWatchdog();
     _activeRequestId = null;
+    _activeRequestHasBridgeResponse = false;
     _resetActiveStreamCounters();
     _resetStreamingAssistantDraft();
     final redactedMessage = _redactSensitiveText('$error');
@@ -1797,7 +1938,9 @@ $request
   }
 
   void _handleBridgeDone() {
+    _cancelBridgeFirstResponseWatchdog();
     _activeRequestId = null;
+    _activeRequestHasBridgeResponse = false;
     _resetActiveStreamCounters();
     _resetStreamingAssistantDraft();
     _state = _state.copyWith(
@@ -1837,6 +1980,87 @@ $request
     _bridgeReconnectTimer = null;
   }
 
+  void _startBridgeFirstResponseWatchdog({
+    required String requestId,
+    required String prompt,
+    required List<BridgeTranscriptMessage> transcript,
+    required List<ChatAttachment> attachments,
+  }) {
+    _cancelBridgeFirstResponseWatchdog();
+    _activeRequestHasBridgeResponse = false;
+    _bridgeFirstResponseTimer = _scheduleDelayedTask(
+      _bridgeFirstResponseTimeout,
+      () {
+        _bridgeFirstResponseTimer = null;
+        _handleBridgeFirstResponseTimeout(
+          requestId: requestId,
+          prompt: prompt,
+          transcript: transcript,
+          attachments: attachments,
+        );
+      },
+    );
+  }
+
+  void _cancelBridgeFirstResponseWatchdog() {
+    _bridgeFirstResponseTimer?.cancel();
+    _bridgeFirstResponseTimer = null;
+  }
+
+  void _handleBridgeFirstResponseTimeout({
+    required String requestId,
+    required String prompt,
+    required List<BridgeTranscriptMessage> transcript,
+    required List<ChatAttachment> attachments,
+  }) {
+    if (_disposed ||
+        _activeRequestId != requestId ||
+        _activeRequestHasBridgeResponse) {
+      return;
+    }
+
+    if (_activeBridgeRequestRetryCount < _maxBridgeRequestRetries &&
+        _createBridgeClient != null) {
+      _activeBridgeRequestRetryCount += 1;
+      _pendingBridgeStart = _PendingBridgeStart(
+        requestId: requestId,
+        prompt: prompt,
+        transcript: transcript,
+        attachments: attachments,
+      );
+      _state = _state.copyWith(
+        connectionStatus: ConnectionStatus.connecting,
+        diagnosticLogs: _prependDiagnostic(
+          DiagnosticSeverity.warning,
+          'Bridge response timed out',
+          'No response arrived from app-bridge, reconnecting and retrying this turn.',
+        ),
+        clearErrorMessage: true,
+      );
+      notifyListeners();
+      reconnectBridge();
+      return;
+    }
+
+    _activeRequestId = null;
+    _activeRequestHasBridgeResponse = false;
+    _resetActiveStreamCounters();
+    _resetStreamingAssistantDraft();
+    _state = _state.copyWith(
+      connectionStatus: ConnectionStatus.error,
+      isStreaming: false,
+      errorMessage:
+          'App bridge did not respond. Reconnect the bridge and send again.',
+      diagnosticLogs: _prependDiagnostic(
+        DiagnosticSeverity.error,
+        'Bridge response timeout',
+        'No response arrived from app-bridge after retry.',
+      ),
+    );
+    _scheduleBridgeReconnect();
+    notifyListeners();
+  }
+
   void _sendPendingBridgeStart() {
     final pending = _pendingBridgeStart;
     if (pending == null) return;
@@ -1858,29 +2082,58 @@ $request
     final bridgeClient = _bridgeClient;
     if (bridgeClient == null) return;
     final providerRequest = connectionRequestForCurrentProvider();
-    bridgeClient.start(
-      requestId: requestId,
-      cwd: _activeWorkingDirectory,
-      prompt: prompt,
-      sessionId: _state.activeSession?.sdkSessionId,
-      model: _state.provider.modelName,
-      contextTranscriptMode: _state.personal.fullRecentTranscriptContext
-          ? 'full_recent'
-          : 'token_optimized',
-      thinkingMode: _state.personal.thinkingModeEnabled
-          ? 'enabled'
-          : 'disabled',
-      transcript: transcript,
-      attachments: _bridgeAttachmentsForChatAttachments(attachments),
-      provider: providerRequest == null
-          ? null
-          : BridgeProviderConfig(
-              providerName: providerRequest.providerName,
-              modelName: providerRequest.modelName,
-              baseUrl: providerRequest.baseUrl,
-              apiKey: providerRequest.apiKey,
-            ),
-    );
+    final visionProviderRequest =
+        _hasImageAttachments(attachments) &&
+            !_activeProviderSupportsImageAttachments()
+        ? connectionRequestForCurrentVisionProvider()
+        : null;
+    try {
+      bridgeClient.start(
+        requestId: requestId,
+        cwd: _activeWorkingDirectory,
+        prompt: prompt,
+        sessionId: _state.activeSession?.sdkSessionId,
+        model: _state.provider.modelName,
+        contextTranscriptMode: _state.personal.fullRecentTranscriptContext
+            ? 'full_recent'
+            : 'token_optimized',
+        thinkingMode: _state.personal.thinkingModeEnabled
+            ? 'enabled'
+            : 'disabled',
+        transcript: transcript,
+        attachments: _bridgeAttachmentsForChatAttachments(attachments),
+        provider: providerRequest == null
+            ? null
+            : BridgeProviderConfig(
+                providerName: providerRequest.providerName,
+                modelName: providerRequest.modelName,
+                baseUrl: providerRequest.baseUrl,
+                apiKey: providerRequest.apiKey,
+              ),
+        visionProvider: visionProviderRequest == null
+            ? null
+            : BridgeProviderConfig(
+                providerName: visionProviderRequest.providerName,
+                modelName: visionProviderRequest.modelName,
+                baseUrl: visionProviderRequest.baseUrl,
+                apiKey: visionProviderRequest.apiKey,
+              ),
+      );
+      _startBridgeFirstResponseWatchdog(
+        requestId: requestId,
+        prompt: prompt,
+        transcript: transcript,
+        attachments: attachments,
+      );
+    } catch (error) {
+      _handleBridgeError(error);
+    }
+  }
+
+  void _markActiveRequestBridgeResponseReceived() {
+    if (_activeRequestHasBridgeResponse) return;
+    _activeRequestHasBridgeResponse = true;
+    _cancelBridgeFirstResponseWatchdog();
   }
 
   List<BridgeAttachment> _bridgeAttachmentsForChatAttachments(
@@ -1920,7 +2173,9 @@ $request
       _redactSensitiveText(message.message),
     );
     if (_isActiveQueryBridgeError(message)) {
+      _cancelBridgeFirstResponseWatchdog();
       _activeRequestId = null;
+      _activeRequestHasBridgeResponse = false;
       _resetActiveStreamCounters();
       _resetStreamingAssistantDraft();
     }
@@ -1966,6 +2221,7 @@ $request
     BridgeProviderConnectionTestResultMessage message,
   ) {
     final request = _providerConnectionTestRequests.remove(message.requestId);
+    final target = _providerConnectionTestTargets.remove(message.requestId);
     if (request == null) return;
 
     final isConnected = message.status == 'connected';
@@ -1973,22 +2229,38 @@ $request
     if (isConnected) {
       _apiKeysByRoute[request.routeKey] = request.apiKey;
     }
+    final isVision = target == _ProviderConnectionTarget.vision;
     _state = _state.copyWith(
-      provider: _state.provider.copyWith(
-        providerName: request.providerName,
-        modelName: request.modelName,
-        baseUrl: request.baseUrl,
-        bridgeUrl: _state.bridgeUrl,
-        apiKeyConfigured: isConnected,
-      ),
+      provider: isVision
+          ? null
+          : _state.provider.copyWith(
+              providerName: request.providerName,
+              modelName: request.modelName,
+              baseUrl: request.baseUrl,
+              bridgeUrl: _state.bridgeUrl,
+              apiKeyConfigured: isConnected,
+            ),
+      visionProvider: isVision
+          ? _state.visionProvider.copyWith(
+              enabled: true,
+              providerName: request.providerName,
+              modelName: request.modelName,
+              baseUrl: request.baseUrl,
+              apiKeyConfigured: isConnected,
+            )
+          : null,
       connectionStatus: ConnectionStatus.connected,
       errorMessage: isConnected ? null : redactedMessage,
       clearErrorMessage: isConnected,
       diagnosticLogs: _prependDiagnostic(
         isConnected ? DiagnosticSeverity.success : DiagnosticSeverity.error,
         isConnected
-            ? 'Provider connection verified'
-            : 'Provider connection failed',
+            ? (isVision
+                  ? 'Vision connection verified'
+                  : 'Provider connection verified')
+            : (isVision
+                  ? 'Vision connection failed'
+                  : 'Provider connection failed'),
         redactedMessage,
       ),
       inspector: const InspectorSelection(kind: InspectorKind.settings),
@@ -2458,6 +2730,7 @@ $request
 
   void _handleSdkMessage(BridgeSdkMessage message) {
     if (message.requestId != _activeRequestId) return;
+    _markActiveRequestBridgeResponseReceived();
     _state = _state.copyWith(
       sessions: _updateActiveSession(
         (session) => session.copyWith(sdkSessionId: message.sessionId),
@@ -3329,6 +3602,7 @@ $request
   void dispose() {
     _disposed = true;
     _cancelScheduledBridgeReconnect();
+    _cancelBridgeFirstResponseWatchdog();
     unawaited(_bridgeSubscription?.cancel());
     unawaited(_bridgeClient?.close());
     super.dispose();

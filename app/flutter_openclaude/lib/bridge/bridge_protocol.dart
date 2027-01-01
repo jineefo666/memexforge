@@ -85,6 +85,80 @@ final class BridgeAgentEvalTraceStatusMessage extends BridgeServerMessage {
   final String tracePath;
 }
 
+/// Complete execution-kernel state for one execution.
+///
+/// A client rebuilds from this instead of inferring phase and status from
+/// message text. The bridge sends one before any [BridgeExecutionEvent] on
+/// connect or resubscribe.
+final class BridgeExecutionSnapshot extends BridgeServerMessage {
+  const BridgeExecutionSnapshot({
+    required this.executionId,
+    required this.sessionId,
+    required this.seq,
+    required this.stateRevision,
+    required this.effectRevision,
+    required this.phase,
+    required this.lifecycle,
+    required this.status,
+    required this.objective,
+    required this.steps,
+    this.terminalReason,
+  });
+
+  final String executionId;
+  final String sessionId;
+  final int seq;
+  final int stateRevision;
+  final int effectRevision;
+  final String phase;
+  final String lifecycle;
+  final String status;
+  final String objective;
+  final List<BridgeExecutionStep> steps;
+  final String? terminalReason;
+}
+
+final class BridgeExecutionStep {
+  const BridgeExecutionStep({
+    required this.id,
+    required this.description,
+    required this.status,
+    required this.toolNames,
+  });
+
+  final String id;
+  final String description;
+  final String status;
+  final List<String> toolNames;
+}
+
+/// One ordered execution-kernel state transition.
+final class BridgeExecutionEvent extends BridgeServerMessage {
+  const BridgeExecutionEvent({
+    required this.executionId,
+    required this.seq,
+    required this.stateRevision,
+    required this.phase,
+    required this.lifecycle,
+    required this.status,
+    required this.eventType,
+    required this.at,
+    this.sessionId,
+    this.payload = const <String, dynamic>{},
+  });
+
+  final String executionId;
+  final int seq;
+  final int stateRevision;
+  final String phase;
+  final String lifecycle;
+  final String status;
+  final String eventType;
+  final String at;
+  final String? sessionId;
+  final Map<String, dynamic> payload;
+}
+
 final class BridgeTurnTimelineMessage extends BridgeServerMessage {
   const BridgeTurnTimelineMessage({
     required this.requestId,
@@ -555,6 +629,10 @@ final class BridgeAttachment {
     this.path,
     this.content,
     this.dataBase64,
+    this.assetId,
+    this.sha256,
+    this.durationMs,
+    this.pageCount,
   });
 
   final String id;
@@ -565,6 +643,10 @@ final class BridgeAttachment {
   final String? path;
   final String? content;
   final String? dataBase64;
+  final String? assetId;
+  final String? sha256;
+  final int? durationMs;
+  final int? pageCount;
 
   Map<String, dynamic> toJson() {
     final value = <String, dynamic>{
@@ -577,6 +659,10 @@ final class BridgeAttachment {
     if (path != null) value['path'] = path;
     if (content != null) value['content'] = content;
     if (dataBase64 != null) value['dataBase64'] = dataBase64;
+    if (assetId != null) value['assetId'] = assetId;
+    if (sha256 != null) value['sha256'] = sha256;
+    if (durationMs != null) value['durationMs'] = durationMs;
+    if (pageCount != null) value['pageCount'] = pageCount;
     return value;
   }
 }
@@ -616,6 +702,7 @@ String encodeStartMessage({
   List<BridgeTranscriptMessage> transcript = const [],
   List<BridgeAttachment> attachments = const [],
   BridgeProviderConfig? provider,
+  BridgeProviderConfig? visionProvider,
 }) {
   final message = <String, dynamic>{
     'type': 'start',
@@ -639,6 +726,9 @@ String encodeStartMessage({
     ];
   }
   if (provider != null) message['provider'] = provider.toJson();
+  if (visionProvider != null) {
+    message['visionProvider'] = visionProvider.toJson();
+  }
   return _encode(message);
 }
 
@@ -971,6 +1061,46 @@ BridgeServerMessage decodeBridgeServerMessage(String rawJson) {
             : 0,
         checkedAt: decoded['checkedAt']?.toString() ?? '',
       ),
+    'execution_snapshot' => BridgeExecutionSnapshot(
+      executionId: decoded['executionId']?.toString() ?? '',
+      sessionId: decoded['sessionId']?.toString() ?? '',
+      seq: _asInt(decoded['seq']),
+      stateRevision: _asInt(decoded['stateRevision']),
+      effectRevision: _asInt(decoded['effectRevision']),
+      phase: decoded['phase']?.toString() ?? '',
+      lifecycle: decoded['lifecycle']?.toString() ?? '',
+      status: decoded['status']?.toString() ?? '',
+      objective: decoded['objective']?.toString() ?? '',
+      steps: <BridgeExecutionStep>[
+        for (final step in (decoded['steps'] as List<dynamic>? ?? const []))
+          if (step is Map)
+            BridgeExecutionStep(
+              id: step['id']?.toString() ?? '',
+              description: step['description']?.toString() ?? '',
+              status: step['status']?.toString() ?? '',
+              toolNames: <String>[
+                for (final name
+                    in (step['toolNames'] as List<dynamic>? ?? const []))
+                  name.toString(),
+              ],
+            ),
+      ],
+      terminalReason: decoded['terminalReason']?.toString(),
+    ),
+    'execution_event' => BridgeExecutionEvent(
+      executionId: decoded['executionId']?.toString() ?? '',
+      sessionId: decoded['sessionId']?.toString(),
+      seq: _asInt(decoded['seq']),
+      stateRevision: _asInt(decoded['stateRevision']),
+      phase: decoded['phase']?.toString() ?? '',
+      lifecycle: decoded['lifecycle']?.toString() ?? '',
+      status: decoded['status']?.toString() ?? '',
+      eventType: decoded['eventType']?.toString() ?? '',
+      at: decoded['at']?.toString() ?? '',
+      payload: decoded['payload'] is Map
+          ? Map<String, dynamic>.from(decoded['payload'] as Map)
+          : const <String, dynamic>{},
+    ),
     'turn_timeline' => BridgeTurnTimelineMessage(
       requestId: decoded['requestId'] as String,
       stage: decoded['stage']?.toString() ?? '',
@@ -1322,3 +1452,5 @@ Map<String, String>? _stringMapFrom(Object? value) {
 String _encode(Map<String, dynamic> message) {
   return jsonEncode(message);
 }
+
+int _asInt(Object? value) => value is num ? value.toInt() : 0;

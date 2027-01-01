@@ -6,15 +6,29 @@ class ProviderSettingsPanel extends StatefulWidget {
   const ProviderSettingsPanel({
     super.key,
     required this.settings,
+    this.visionSettings = const VisionProviderSettings(
+      enabled: false,
+      providerName: 'Vision OpenAI Compatible',
+      modelName: 'qwen-vl-max',
+      baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
+      apiKeyConfigured: false,
+    ),
     this.onChanged,
+    this.onVisionChanged,
     this.onApiKeySubmitted,
     this.onTestConnection,
+    this.onTestVisionConnection,
+    this.errorMessage,
   });
 
   final ProviderSettings settings;
+  final VisionProviderSettings visionSettings;
   final ValueChanged<ProviderSettings>? onChanged;
+  final ValueChanged<VisionProviderSettings>? onVisionChanged;
   final ValueChanged<String>? onApiKeySubmitted;
   final ValueChanged<ProviderConnectionRequest>? onTestConnection;
+  final ValueChanged<ProviderConnectionRequest>? onTestVisionConnection;
+  final String? errorMessage;
 
   @override
   State<ProviderSettingsPanel> createState() => _ProviderSettingsPanelState();
@@ -24,10 +38,17 @@ class _ProviderSettingsPanelState extends State<ProviderSettingsPanel> {
   late final TextEditingController _apiKeyController;
   late final TextEditingController _customModelController;
   late final TextEditingController _customBaseUrlController;
+  late final TextEditingController _visionModelController;
+  late final TextEditingController _visionBaseUrlController;
+  late final TextEditingController _visionApiKeyController;
   late String _providerName;
   late String _modelName;
   late bool _apiKeyConfigured;
+  late bool _visionEnabled;
+  late bool _visionApiKeyConfigured;
   String? _configuredApiKey;
+  String? _configuredVisionApiKey;
+  String? _visionStatusMessage;
 
   @override
   void initState() {
@@ -39,6 +60,8 @@ class _ProviderSettingsPanelState extends State<ProviderSettingsPanel> {
     _providerName = knownOption?.providerName ?? _customProviderName;
     _modelName = knownOption?.model ?? widget.settings.modelName;
     _apiKeyConfigured = widget.settings.apiKeyConfigured;
+    _visionEnabled = widget.visionSettings.enabled;
+    _visionApiKeyConfigured = widget.visionSettings.apiKeyConfigured;
     _apiKeyController = TextEditingController();
     _customModelController = TextEditingController(
       text: knownOption == null ? widget.settings.modelName : '',
@@ -46,6 +69,13 @@ class _ProviderSettingsPanelState extends State<ProviderSettingsPanel> {
     _customBaseUrlController = TextEditingController(
       text: knownOption == null ? widget.settings.baseUrl : '',
     );
+    _visionModelController = TextEditingController(
+      text: widget.visionSettings.modelName,
+    );
+    _visionBaseUrlController = TextEditingController(
+      text: widget.visionSettings.baseUrl,
+    );
+    _visionApiKeyController = TextEditingController();
   }
 
   @override
@@ -53,6 +83,9 @@ class _ProviderSettingsPanelState extends State<ProviderSettingsPanel> {
     _apiKeyController.dispose();
     _customModelController.dispose();
     _customBaseUrlController.dispose();
+    _visionModelController.dispose();
+    _visionBaseUrlController.dispose();
+    _visionApiKeyController.dispose();
     super.dispose();
   }
 
@@ -62,6 +95,16 @@ class _ProviderSettingsPanelState extends State<ProviderSettingsPanel> {
     if (oldWidget.settings.apiKeyConfigured !=
         widget.settings.apiKeyConfigured) {
       _apiKeyConfigured = widget.settings.apiKeyConfigured;
+    }
+    if (oldWidget.visionSettings.apiKeyConfigured !=
+        widget.visionSettings.apiKeyConfigured) {
+      _visionApiKeyConfigured = widget.visionSettings.apiKeyConfigured;
+      _visionStatusMessage = widget.visionSettings.apiKeyConfigured
+          ? 'Vision 配置成功'
+          : null;
+    }
+    if (oldWidget.visionSettings.enabled != widget.visionSettings.enabled) {
+      _visionEnabled = widget.visionSettings.enabled;
     }
   }
 
@@ -167,10 +210,16 @@ class _ProviderSettingsPanelState extends State<ProviderSettingsPanel> {
             helperText: _apiKeyConfigured
                 ? 'Configured. Enter a new key to replace it.'
                 : 'Stored by the provider bridge when submitted.',
-            suffixIcon: Icon(
-              _apiKeyConfigured
-                  ? Icons.verified_user_outlined
-                  : Icons.key_outlined,
+            suffixIcon: Tooltip(
+              message: 'Test and save API key',
+              child: IconButton(
+                icon: Icon(
+                  _apiKeyConfigured
+                      ? Icons.verified_user_outlined
+                      : Icons.key_outlined,
+                ),
+                onPressed: _testConnection,
+              ),
             ),
           ),
           textInputAction: TextInputAction.done,
@@ -195,12 +244,111 @@ class _ProviderSettingsPanelState extends State<ProviderSettingsPanel> {
             ),
           ],
         ),
+        const SizedBox(height: 28),
+        Text('Vision model', style: theme.textTheme.titleMedium),
+        const SizedBox(height: 10),
+        SwitchListTile(
+          key: const ValueKey('vision-enabled-switch'),
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Use vision adapter for text-only models'),
+          value: _visionEnabled,
+          onChanged: (value) {
+            setState(() => _visionEnabled = value);
+            _emitVision(_visionSettingsFromFields(enabled: value));
+          },
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          key: const ValueKey('vision-model-field'),
+          controller: _visionModelController,
+          decoration: const InputDecoration(
+            labelText: 'Vision model',
+            prefixIcon: Icon(Icons.image_search_outlined),
+          ),
+          textInputAction: TextInputAction.next,
+          onChanged: (_) => _emitVision(_visionSettingsFromFields()),
+        ),
+        const SizedBox(height: 14),
+        TextField(
+          key: const ValueKey('vision-base-url-field'),
+          controller: _visionBaseUrlController,
+          decoration: const InputDecoration(
+            labelText: 'Vision base URL',
+            prefixIcon: Icon(Icons.link_outlined),
+          ),
+          keyboardType: TextInputType.url,
+          textInputAction: TextInputAction.next,
+          onChanged: (_) => _emitVision(_visionSettingsFromFields()),
+        ),
+        const SizedBox(height: 14),
+        TextField(
+          key: const ValueKey('vision-api-key-field'),
+          controller: _visionApiKeyController,
+          obscureText: true,
+          enableSuggestions: false,
+          autocorrect: false,
+          decoration: InputDecoration(
+            labelText: 'Vision API key',
+            helperText: _visionApiKeyConfigured
+                ? 'Configured. Enter a new key to replace it.'
+                : 'Used only when the primary model cannot read images.',
+            suffixIcon: Tooltip(
+              message: 'Test and save vision API key',
+              child: IconButton(
+                key: const ValueKey('vision-api-key-submit-button'),
+                icon: Icon(
+                  _visionApiKeyConfigured
+                      ? Icons.verified_user_outlined
+                      : Icons.key_outlined,
+                ),
+                onPressed: _testVisionConnection,
+              ),
+            ),
+          ),
+          textInputAction: TextInputAction.done,
+          onSubmitted: (_) => _testVisionConnection(),
+        ),
+        const SizedBox(height: 16),
+        Row(
+          children: [
+            Icon(
+              _visionApiKeyConfigured ? Icons.lock_open : Icons.lock_outline,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                _visionStatusMessage ??
+                    (_visionApiKeyConfigured
+                        ? 'Vision 配置成功'
+                        : 'Vision API key not configured'),
+              ),
+            ),
+            TextButton.icon(
+              icon: const Icon(Icons.network_check),
+              label: const Text('Test & save'),
+              onPressed: _testVisionConnection,
+            ),
+          ],
+        ),
+        if (widget.errorMessage?.isNotEmpty == true) ...[
+          const SizedBox(height: 10),
+          Text(
+            widget.errorMessage!,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.error,
+            ),
+          ),
+        ],
       ],
     );
   }
 
   void _emit(ProviderSettings settings) {
     widget.onChanged?.call(settings);
+  }
+
+  void _emitVision(VisionProviderSettings settings) {
+    widget.onVisionChanged?.call(settings);
   }
 
   void _submitApiKey(String value) {
@@ -245,6 +393,56 @@ class _ProviderSettingsPanelState extends State<ProviderSettingsPanel> {
     _configuredApiKey = apiKey;
     widget.onTestConnection?.call(request);
     _apiKeyController.clear();
+  }
+
+  void _testVisionConnection() {
+    final settings = _visionSettingsFromFields(enabled: true);
+    if (settings.modelName.isEmpty || settings.baseUrl.isEmpty) {
+      setState(() {
+        _visionStatusMessage = 'Vision model and base URL are required.';
+      });
+      return;
+    }
+    final enteredApiKey = _visionApiKeyController.text.trim();
+    final apiKey = enteredApiKey.isNotEmpty
+        ? enteredApiKey
+        : _configuredVisionApiKey;
+    if (apiKey == null || apiKey.isEmpty) {
+      setState(() {
+        _visionStatusMessage = 'Enter a Vision API key first.';
+      });
+      return;
+    }
+    setState(() {
+      _visionEnabled = true;
+      _visionStatusMessage = 'Testing vision connection...';
+    });
+    _emitVision(settings);
+    _configuredVisionApiKey = apiKey;
+    widget.onTestVisionConnection?.call(
+      ProviderConnectionRequest(
+        providerName: settings.providerName,
+        modelName: settings.modelName,
+        baseUrl: settings.baseUrl,
+        apiKey: apiKey,
+      ),
+    );
+    _visionApiKeyController.clear();
+  }
+
+  VisionProviderSettings _visionSettingsFromFields({bool? enabled}) {
+    return widget.visionSettings.copyWith(
+      enabled: enabled ?? _visionEnabled,
+      providerName: 'Vision OpenAI Compatible',
+      modelName: _visionModelController.text.trim(),
+      baseUrl: _normalizedBaseUrl(_visionBaseUrlController.text.trim()),
+      apiKeyConfigured: false,
+    );
+  }
+
+  String _normalizedBaseUrl(String value) {
+    if (value.isEmpty || value.contains('://')) return value;
+    return 'https://$value';
   }
 
   List<String> get _providerOptions {

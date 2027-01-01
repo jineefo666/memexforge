@@ -186,6 +186,62 @@ void main() {
     expect(connectionRequest?.apiKey, 'sk-custom-secret');
   });
 
+  testWidgets('provider settings supports custom vision model', (tester) async {
+    VisionProviderSettings? changed;
+    ProviderConnectionRequest? connectionRequest;
+    final state = createInitialWorkbenchState();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ProviderSettingsPanel(
+            settings: state.provider,
+            visionSettings: state.visionProvider,
+            onVisionChanged: (value) => changed = value,
+            onTestVisionConnection: (request) => connectionRequest = request,
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.byKey(const ValueKey('vision-enabled-switch')));
+    await tester.pump();
+    await tester.drag(find.byType(ListView), const Offset(0, -700));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('vision-model-field')).first,
+      'qwen-vl-max',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('vision-base-url-field')).first,
+      'dashscope-intl.aliyuncs.com/compatible-mode/v1',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('vision-api-key-field')).first,
+      'sk-vision-secret',
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('vision-api-key-submit-button')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(changed?.enabled, isTrue);
+    expect(changed?.modelName, 'qwen-vl-max');
+    expect(
+      changed?.baseUrl,
+      'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
+    );
+    expect(connectionRequest?.providerName, 'Vision OpenAI Compatible');
+    expect(connectionRequest?.modelName, 'qwen-vl-max');
+    expect(
+      connectionRequest?.baseUrl,
+      'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
+    );
+    expect(connectionRequest?.apiKey, 'sk-vision-secret');
+    expect(find.text('Testing vision connection...'), findsOneWidget);
+    expect(find.text('sk-vision-secret'), findsNothing);
+  });
+
   testWidgets('personal settings exposes profile and preference controls', (
     tester,
   ) async {

@@ -173,6 +173,33 @@ void main() {
     });
   });
 
+  test('encodes vision provider settings on start messages', () {
+    final encoded = encodeStartMessage(
+      requestId: 'req-vision',
+      cwd: '/tmp/project',
+      prompt: 'Analyze image',
+      visionProvider: const BridgeProviderConfig(
+        providerName: 'Vision OpenAI Compatible',
+        modelName: 'qwen-vl-max',
+        baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
+        apiKey: 'sk-vision-secret',
+      ),
+    );
+
+    expect(jsonDecode(encoded), {
+      'type': 'start',
+      'requestId': 'req-vision',
+      'cwd': '/tmp/project',
+      'prompt': 'Analyze image',
+      'visionProvider': {
+        'providerName': 'Vision OpenAI Compatible',
+        'modelName': 'qwen-vl-max',
+        'baseUrl': 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
+        'apiKey': 'sk-vision-secret',
+      },
+    });
+  });
+
   test('encodes context index messages', () {
     final encoded = encodeContextIndexMessage(
       requestId: 'idx-1',

@@ -1,0 +1,8 @@
+{"id":"zh-anaphora-01","suite":"zh-anaphora","query":"按刚才的鉴权方案补上刷新失败重试","targetText":"鉴权方案约定：access token 过期时优先调用 refresh接口，连续失败两次后跳转登录页。","noise":["明天上午同步发布清单。","顶部导航栏图标间距微调。","补全 README 中文安装说明。"]}
+{"id":"zh-anaphora-02","suite":"zh-anaphora","query":"上面提到的那个延迟指标怎么验收？","targetText":"性能验收标准：本地混合检索单次查询 P95 延迟必须小于 80 毫秒。","noise":["调整暗黑模式边框色。","清理临时日志目录。","周三下午进行设计走查。"]}
+{"id":"zh-anaphora-03","suite":"zh-anaphora","query":"把之前说的状态管理规范写进代码","targetText":"状态管理规范：Flutter 桌面端统一使用 Riverpod 管理会话状态，禁止引入 Bloc。","noise":["增加导出 CSV 快捷键。","修正页脚版权年份。","优化启动动画帧率。"]}
+{"id":"zh-anaphora-04","suite":"zh-anaphora","query":"继续按那个缓存规则改造装配器","targetText":"缓存规则：系统指令与工具定义构成静态前缀，多轮会话保持字节级冻结。","noise":["更新依赖锁文件版本。","补充空状态占位插画。","修改默认窗口初始尺寸。"]}
+{"id":"zh-anaphora-05","suite":"zh-anaphora","query":"刚才讲的那个卸载阈值具体是多少？","targetText":"卸载阈值规则：超过 2KB 的历史工具结果自动卸载至外部存储并留存 ref_id 与三行摘要。","noise":["增加右键复制消息按钮。","优化表格滚动条样式。","修改构建脚本日志格式。"]}
+{"id":"zh-anaphora-06","suite":"zh-anaphora","query":"按那条冲突规则处理新旧架构决策","targetText":"记忆冲突规则：新决策推翻旧决策时标记 validTo 和 supersededBy，不得物理删除历史。","noise":["统一弹窗圆角为 12px。","修改通知文案语气。","补充快捷键帮助面板。"]}
+{"id":"zh-anaphora-07","suite":"zh-anaphora","query":"就按刚才说的语音纠错方式处理热词","targetText":"语音转写纠错：将项目高频文件名、符号名和活跃资产标题作为热词注入 ASR 提示词。","noise":["调整侧边栏折叠宽度。","修复按钮悬停闪烁。","增加复制代码块提示。"]}
+{"id":"zh-anaphora-08","suite":"zh-anaphora","query":"把刚才讨论的运行时兼容要求加上单测","targetText":"兼容性要求：SQLite 驱动适配层必须同时兼容 Bun bun:sqlite 与 Node 22 运行环境。","noise":["移除废弃的旧图标资源。","调整搜索框占位文本。","优化卡片阴影透明度。"]}

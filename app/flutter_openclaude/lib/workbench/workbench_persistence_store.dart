@@ -13,6 +13,7 @@ final class PersistedWorkbenchSnapshot {
     required this.messages,
     required this.messagesBySessionId,
     required this.provider,
+    required this.visionProvider,
     required this.personal,
     required this.bridgeUrl,
     required this.apiKeysByRoute,
@@ -24,6 +25,7 @@ final class PersistedWorkbenchSnapshot {
   final List<ChatMessage> messages;
   final Map<String, List<ChatMessage>> messagesBySessionId;
   final ProviderSettings provider;
+  final VisionProviderSettings visionProvider;
   final PersonalSettings personal;
   final String bridgeUrl;
   final Map<String, String> apiKeysByRoute;
@@ -64,6 +66,13 @@ Map<String, dynamic> encodePersistedWorkbenchState({
       'baseUrl': state.provider.baseUrl,
       'bridgeUrl': state.provider.bridgeUrl,
       'apiKeyConfigured': state.provider.apiKeyConfigured,
+    },
+    'visionProvider': {
+      'enabled': state.visionProvider.enabled,
+      'providerName': state.visionProvider.providerName,
+      'modelName': state.visionProvider.modelName,
+      'baseUrl': state.visionProvider.baseUrl,
+      'apiKeyConfigured': state.visionProvider.apiKeyConfigured,
     },
     'apiKeysByRoute': Map<String, String>.from(apiKeysByRoute),
     'personal': {
@@ -118,6 +127,10 @@ PersistedWorkbenchSnapshot decodePersistedWorkbenchState({
     messages: restoredMessagesBySessionId[activeSessionId] ?? const [],
     messagesBySessionId: restoredMessagesBySessionId,
     provider: provider,
+    visionProvider: _decodeVisionProvider(
+      snapshot['visionProvider'],
+      fallback.visionProvider,
+    ),
     personal: _decodePersonal(snapshot['personal'], fallback.personal),
     bridgeUrl: bridgeUrl,
     apiKeysByRoute: _decodeApiKeys(snapshot['apiKeysByRoute']),
@@ -281,6 +294,21 @@ ProviderSettings _decodeProvider(Object? value, ProviderSettings fallback) {
     modelName: _string(provider['modelName'], fallback.modelName),
     baseUrl: _string(provider['baseUrl'], fallback.baseUrl),
     bridgeUrl: _decodeBridgeUrl(provider['bridgeUrl'], fallback.bridgeUrl),
+    apiKeyConfigured: provider['apiKeyConfigured'] == true,
+  );
+}
+
+VisionProviderSettings _decodeVisionProvider(
+  Object? value,
+  VisionProviderSettings fallback,
+) {
+  if (value is! Map) return fallback;
+  final provider = Map<String, dynamic>.from(value);
+  return VisionProviderSettings(
+    enabled: provider['enabled'] == true,
+    providerName: _string(provider['providerName'], fallback.providerName),
+    modelName: _string(provider['modelName'], fallback.modelName),
+    baseUrl: _string(provider['baseUrl'], fallback.baseUrl),
     apiKeyConfigured: provider['apiKeyConfigured'] == true,
   );
 }

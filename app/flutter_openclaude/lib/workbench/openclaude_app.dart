@@ -98,9 +98,7 @@ class _OpenClaudeAppState extends State<OpenClaudeApp> {
               attachments: request.attachments,
             ),
             onThinkingModeChanged: (enabled) => _controller.updatePersonal(
-              _controller.state.personal.copyWith(
-                thinkingModeEnabled: enabled,
-              ),
+              _controller.state.personal.copyWith(thinkingModeEnabled: enabled),
             ),
             onPickAttachments: pickChatAttachments,
             onStop: _controller.stopStreaming,
@@ -109,8 +107,10 @@ class _OpenClaudeAppState extends State<OpenClaudeApp> {
             onLearningCandidateAccepted: _controller.acceptLearningCandidate,
             onLearningCandidateDismissed: _controller.dismissLearningCandidate,
             onProviderChanged: _controller.updateProvider,
+            onVisionProviderChanged: _controller.updateVisionProvider,
             onApiKeySubmitted: _controller.submitApiKey,
             onTestConnection: _controller.testProviderConnection,
+            onTestVisionConnection: _controller.testVisionProviderConnection,
             onPersonalChanged: _controller.updatePersonal,
             onKnowledgeIndexRequested: _controller.indexKnowledgePath,
             onRetrievalEvaluationRequested: _controller.runRetrievalEvaluation,
