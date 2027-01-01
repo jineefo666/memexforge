@@ -1,0 +1,28 @@
+{
+  "name": "Example Backend API Contract Probe",
+  "cases": [
+    {
+      "id": "health-check",
+      "name": "Service health endpoint returns ok",
+      "method": "GET",
+      "url": "http://127.0.0.1:8080/health",
+      "expectedStatus": 200,
+      "expectedJsonFields": {
+        "status": "ok"
+      },
+      "maxLatencyMs": 500
+    },
+    {
+      "id": "protected-me",
+      "name": "Authenticated endpoint validates token from env",
+      "method": "GET",
+      "url": "http://127.0.0.1:8080/api/v1/me",
+      "headers": {
+        "Authorization": "Bearer {{env:BACKEND_API_TOKEN}}"
+      },
+      "expectedStatus": 200,
+      "expectedBodyPatterns": ["\"id\""],
+      "maxLatencyMs": 1000
+    }
+  ]
+}
