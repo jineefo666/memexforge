@@ -8,6 +8,7 @@ import 'app_branding.dart';
 import 'bridge_process_launcher.dart';
 import 'chat_attachment_picker.dart';
 import 'project_directory_picker.dart';
+import 'secret_store.dart';
 import 'workbench_controller.dart';
 import 'workbench_models.dart';
 import 'workbench_persistence.dart';
@@ -22,12 +23,14 @@ class OpenClaudeApp extends StatefulWidget {
     this.createBridgeClient,
     this.bridgeProcessLauncher,
     this.persistenceStore,
+    this.secretStore,
     this.autoStartBridge = false,
   });
 
   final BridgeClientFactory? createBridgeClient;
   final BridgeProcessLauncher? bridgeProcessLauncher;
   final WorkbenchPersistenceStore? persistenceStore;
+  final SecretStore? secretStore;
   final bool autoStartBridge;
 
   @override
@@ -55,6 +58,7 @@ class _OpenClaudeAppState extends State<OpenClaudeApp> {
       projectDirectoryPicker: createDefaultProjectDirectoryPicker(),
       persistenceStore:
           widget.persistenceStore ?? createDefaultWorkbenchPersistenceStore(),
+      secretStore: widget.secretStore ?? createPlatformSecretStore(),
     );
     unawaited(_restoreStateAndMaybeStartBridge());
   }

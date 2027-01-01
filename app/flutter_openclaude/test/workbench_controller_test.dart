@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter_openclaude/bridge/bridge_client.dart';
 import 'package:flutter_openclaude/bridge/bridge_transport.dart';
 import 'package:flutter_openclaude/workbench/bridge_process_launcher.dart';
+import 'package:flutter_openclaude/workbench/secret_store.dart';
 import 'package:flutter_openclaude/workbench/workbench_controller.dart';
 import 'package:flutter_openclaude/workbench/workbench_models.dart';
 import 'package:flutter_openclaude/workbench/workbench_persistence.dart';
@@ -303,6 +304,129 @@ void main() {
       controller.dispose();
     });
   }
+
+  test('sendMessage allows image attachments for deepseek-flash', () {
+    final transport = FakeBridgeTransport();
+    final controller = WorkbenchController(
+      bridgeClient: BridgeClient(transport),
+      initialState: createInitialWorkbenchState().copyWith(
+        connectionStatus: ConnectionStatus.connected,
+        provider: createInitialWorkbenchState().provider.copyWith(
+          providerName: 'DeepSeek',
+          modelName: 'deepseek-flash',
+          baseUrl: 'https://api.deepseek.com/v1',
+        ),
+      ),
+    );
+
+    controller.sendMessage(
+      'Analyze this screenshot',
+      attachments: const [
+        ChatAttachment(
+          id: 'attachment-1',
+          name: 'screenshot.png',
+          mimeType: 'image/png',
+          sizeBytes: 4,
+          kind: ChatAttachmentKind.image,
+          dataBase64: 'ZmFrZQ==',
+        ),
+      ],
+    );
+
+    final sent = jsonDecode(transport.sent.single) as Map<String, dynamic>;
+    expect(controller.state.errorMessage, isNull);
+    expect(controller.state.isStreaming, isTrue);
+    expect(sent['attachments'], [
+      {
+        'id': 'attachment-1',
+        'name': 'screenshot.png',
+        'kind': 'image',
+        'mimeType': 'image/png',
+        'sizeBytes': 4,
+        'dataBase64': 'ZmFrZQ==',
+      },
+    ]);
+
+    controller.dispose();
+  });
+
+  test('sendMessage allows non-image text and file attachments on text-only model', () {
+    final transport = FakeBridgeTransport();
+    final controller = WorkbenchController(
+      bridgeClient: BridgeClient(transport),
+      initialState: createInitialWorkbenchState().copyWith(
+        connectionStatus: ConnectionStatus.connected,
+        provider: createInitialWorkbenchState().provider.copyWith(
+          providerName: 'DeepSeek',
+          modelName: 'deepseek-v4-pro',
+          baseUrl: 'https://api.deepseek.com/v1',
+        ),
+      ),
+    );
+
+    controller.sendMessage(
+      'Review these files',
+      attachments: const [
+        ChatAttachment(
+          id: 'att-text',
+          name: 'notes.md',
+          mimeType: 'text/markdown',
+          sizeBytes: 12,
+          kind: ChatAttachmentKind.text,
+          content: '# Notes\nBody',
+        ),
+        ChatAttachment(
+          id: 'att-pdf',
+          name: 'spec.pdf',
+          mimeType: 'application/pdf',
+          sizeBytes: 1024,
+          kind: ChatAttachmentKind.file,
+          path: '/tmp/spec.pdf',
+        ),
+        ChatAttachment(
+          id: 'att-audio',
+          name: 'voice.mp3',
+          mimeType: 'audio/mpeg',
+          sizeBytes: 2048,
+          kind: ChatAttachmentKind.file,
+          path: '/tmp/voice.mp3',
+        ),
+      ],
+    );
+
+    final sent = jsonDecode(transport.sent.single) as Map<String, dynamic>;
+    expect(controller.state.errorMessage, isNull);
+    expect(controller.state.isStreaming, isTrue);
+    expect(sent['attachments'], [
+      {
+        'id': 'att-text',
+        'name': 'notes.md',
+        'kind': 'text',
+        'mimeType': 'text/markdown',
+        'sizeBytes': 12,
+        'content': '# Notes\nBody',
+      },
+      {
+        'id': 'att-pdf',
+        'name': 'spec.pdf',
+        'kind': 'file',
+        'mimeType': 'application/pdf',
+        'sizeBytes': 1024,
+        'path': '/tmp/spec.pdf',
+      },
+      {
+        'id': 'att-audio',
+        'name': 'voice.mp3',
+        'kind': 'file',
+        'mimeType': 'audio/mpeg',
+        'sizeBytes': 2048,
+        'path': '/tmp/voice.mp3',
+      },
+    ]);
+
+    controller.dispose();
+  });
+
   test('sendMessage expands enabled slash skill commands for the bridge', () {
     final transport = FakeBridgeTransport();
     final controller = WorkbenchController(
@@ -2911,10 +3035,12 @@ void main() {
 
   test('saves sessions provider api keys and personal settings locally', () async {
     final store = MemoryWorkbenchPersistenceStore();
+    final secretStore = MemorySecretStore();
     final transport = FakeBridgeTransport();
     final controller = WorkbenchController(
       bridgeClient: BridgeClient(transport),
       persistenceStore: store,
+      secretStore: secretStore,
       initialState: createInitialWorkbenchState().copyWith(
         connectionStatus: ConnectionStatus.connected,
       ),
@@ -2954,13 +3080,49 @@ void main() {
       isFalse,
     );
     expect(store.snapshot?['messages'][0]['content'], 'Remember this session');
+    // API keys must live in SecretStore, never in plaintext JSON snapshot.
+    expect(store.snapshot?.containsKey('apiKeysByRoute'), isFalse);
+    expect(store.snapshot.toString(), isNot(contains('sk-secret-value')));
     expect(
-      store
-          .snapshot?['apiKeysByRoute']['OpenAI Compatible::deepseek-v4-flash::https://api.deepseek.com/v1'],
+      await secretStore.read(
+        'OpenAI Compatible::deepseek-v4-flash::https://api.deepseek.com/v1',
+      ),
       'sk-secret-value',
     );
-    expect(store.snapshot.toString(), contains('sk-secret-value'));
     expect(controller.state.toString(), isNot(contains('sk-secret-value')));
+
+    controller.dispose();
+  });
+
+  test('hydrates saved API key from SecretStore when switching provider', () async {
+    final secretStore = MemorySecretStore();
+    await secretStore.write(
+      'DeepSeek::deepseek-flash::https://api.deepseek.com/v1',
+      'sk-deepseek-saved',
+    );
+    final controller = WorkbenchController(
+      bridgeClient: BridgeClient(FakeBridgeTransport()),
+      secretStore: secretStore,
+      initialState: createInitialWorkbenchState().copyWith(
+        connectionStatus: ConnectionStatus.connected,
+      ),
+    );
+
+    controller.updateProvider(
+      controller.state.provider.copyWith(
+        providerName: 'DeepSeek',
+        modelName: 'deepseek-flash',
+        baseUrl: 'https://api.deepseek.com/v1',
+        apiKeyConfigured: false,
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(controller.state.provider.apiKeyConfigured, isTrue);
+    expect(
+      controller.connectionRequestForCurrentProvider()?.apiKey,
+      'sk-deepseek-saved',
+    );
 
     controller.dispose();
   });

@@ -43,6 +43,7 @@ class _ProviderSettingsPanelState extends State<ProviderSettingsPanel> {
   late final TextEditingController _visionApiKeyController;
   late String _providerName;
   late String _modelName;
+  late bool _useCustomModel;
   late bool _apiKeyConfigured;
   late bool _visionEnabled;
   late bool _visionApiKeyConfigured;
@@ -57,8 +58,15 @@ class _ProviderSettingsPanelState extends State<ProviderSettingsPanel> {
       widget.settings.providerName,
       widget.settings.modelName,
     );
-    _providerName = knownOption?.providerName ?? _customProviderName;
+    final knownProviders = {
+      for (final option in _allModelOptions) option.providerName,
+    };
+    _providerName = knownOption?.providerName ??
+        (knownProviders.contains(widget.settings.providerName)
+            ? widget.settings.providerName
+            : _customProviderName);
     _modelName = knownOption?.model ?? widget.settings.modelName;
+    _useCustomModel = knownOption == null;
     _apiKeyConfigured = widget.settings.apiKeyConfigured;
     _visionEnabled = widget.visionSettings.enabled;
     _visionApiKeyConfigured = widget.visionSettings.apiKeyConfigured;
@@ -126,11 +134,33 @@ class _ProviderSettingsPanelState extends State<ProviderSettingsPanel> {
           ],
           onChanged: (value) {
             if (value == null) return;
+            if (value == _customProviderName) {
+              setState(() {
+                _providerName = value;
+                _useCustomModel = true;
+                _apiKeyConfigured = false;
+              });
+              final option = _customModelOptionFromFields();
+              if (option != null) {
+                _emit(
+                  widget.settings.copyWith(
+                    providerName: option.providerName,
+                    modelName: option.model,
+                    baseUrl: option.baseUrl,
+                    apiKeyConfigured: false,
+                  ),
+                );
+              }
+              return;
+            }
             final option = _modelOptionsForProvider(value).first;
             setState(() {
               _providerName = value;
               _modelName = option.model;
+              _useCustomModel = false;
               _apiKeyConfigured = false;
+              _customModelController.clear();
+              _customBaseUrlController.clear();
             });
             _emit(
               widget.settings.copyWith(
@@ -150,13 +180,33 @@ class _ProviderSettingsPanelState extends State<ProviderSettingsPanel> {
           items: [
             for (final option in _modelOptionsForProvider(_providerName))
               DropdownMenuItem(value: option.model, child: Text(option.model)),
+            const DropdownMenuItem(
+              value: _customModelOptionValue,
+              child: Text(_customModelOptionLabel),
+            ),
           ],
           onChanged: (value) {
             if (value == null) return;
+            if (value == _customModelOptionValue) {
+              setState(() {
+                _useCustomModel = true;
+                final defaultBaseUrl = _defaultBaseUrlForProvider(_providerName);
+                if (_customBaseUrlController.text.trim().isEmpty &&
+                    defaultBaseUrl != null) {
+                  _customBaseUrlController.text = defaultBaseUrl;
+                }
+                if (_customModelController.text.trim().isEmpty &&
+                    _providerName == _customProviderName) {
+                  _customModelController.text = _modelName;
+                }
+              });
+              return;
+            }
             final option = _modelOptionFor(_providerName, value);
             setState(() {
               _providerName = option.providerName;
               _modelName = value;
+              _useCustomModel = false;
               _apiKeyConfigured = false;
             });
             _emit(
@@ -175,9 +225,11 @@ class _ProviderSettingsPanelState extends State<ProviderSettingsPanel> {
           controller: _customModelController,
           decoration: const InputDecoration(
             labelText: 'Custom model',
+            hintText: 'e.g. gpt-6.3-astra or your custom model ID',
             prefixIcon: Icon(Icons.tune_outlined),
           ),
           textInputAction: TextInputAction.next,
+          onSubmitted: (_) => _applyCustomEndpoint(),
         ),
         const SizedBox(height: 14),
         TextField(
@@ -185,6 +237,7 @@ class _ProviderSettingsPanelState extends State<ProviderSettingsPanel> {
           controller: _customBaseUrlController,
           decoration: InputDecoration(
             labelText: 'Custom base URL',
+            hintText: 'Optional for preset providers; required for custom endpoints',
             prefixIcon: const Icon(Icons.link_outlined),
             suffixIcon: Tooltip(
               message: 'Use custom endpoint',
@@ -363,6 +416,7 @@ class _ProviderSettingsPanelState extends State<ProviderSettingsPanel> {
     setState(() {
       _providerName = option.providerName;
       _modelName = option.model;
+      _useCustomModel = true;
       _apiKeyConfigured = false;
     });
     _emit(
@@ -380,10 +434,18 @@ class _ProviderSettingsPanelState extends State<ProviderSettingsPanel> {
     final apiKey = enteredApiKey.isNotEmpty ? enteredApiKey : _configuredApiKey;
     if (apiKey == null || apiKey.isEmpty) return;
 
-    final option = _providerName == _customProviderName
-        ? _customModelOptionFromFields() ??
-              _modelOptionFor(_providerName, _modelName)
-        : _modelOptionFor(_providerName, _modelName);
+    final customOption = _useCustomModel || _providerName == _customProviderName
+        ? _customModelOptionFromFields()
+        : null;
+    final option = customOption ?? _modelOptionFor(_providerName, _modelName);
+    if (customOption != null &&
+        (_providerName != customOption.providerName ||
+            _modelName != customOption.model)) {
+      setState(() {
+        _providerName = customOption.providerName;
+        _modelName = customOption.model;
+      });
+    }
     final request = ProviderConnectionRequest(
       providerName: option.providerName,
       modelName: option.model,
@@ -461,7 +523,9 @@ class _ProviderSettingsPanelState extends State<ProviderSettingsPanel> {
   }
 
   String get _selectedModelValue {
+    if (_useCustomModel) return _customModelOptionValue;
     final options = _modelOptionsForProvider(_providerName);
+    if (options.isEmpty) return _customModelOptionValue;
     return options.any((option) => option.model == _modelName)
         ? _modelName
         : options.first.model;
@@ -473,17 +537,12 @@ class _ProviderSettingsPanelState extends State<ProviderSettingsPanel> {
         if (option.providerName == providerName) option,
     ];
     if (providerName == _customProviderName) {
-      return [
-        _customModelOptionFromFields() ??
-            _ModelOption(
-              model: _modelName,
-              providerName: _customProviderName,
-              baseUrl: widget.settings.baseUrl,
-            ),
-      ];
+      return const [];
     }
     if (options.any((option) => option.model == _modelName)) return options;
-    if (providerName == widget.settings.providerName) {
+    if (providerName == widget.settings.providerName &&
+        !_useCustomModel &&
+        _modelName != _customModelOptionValue) {
       return [
         _ModelOption(
           model: _modelName,
@@ -522,13 +581,31 @@ class _ProviderSettingsPanelState extends State<ProviderSettingsPanel> {
     );
   }
 
+  String? _defaultBaseUrlForProvider(String providerName) {
+    for (final option in _allModelOptions) {
+      if (option.providerName == providerName) return option.baseUrl;
+    }
+    return null;
+  }
+
   _ModelOption? _customModelOptionFromFields() {
     final model = _customModelController.text.trim();
-    final baseUrl = _customBaseUrlController.text.trim();
-    if (model.isEmpty || baseUrl.isEmpty) return null;
+    final rawBaseUrl = _customBaseUrlController.text.trim();
+    if (model.isEmpty) return null;
+    final providerDefaultBaseUrl = _defaultBaseUrlForProvider(_providerName);
+    final baseUrl = _normalizedBaseUrl(
+      rawBaseUrl.isNotEmpty ? rawBaseUrl : (providerDefaultBaseUrl ?? ''),
+    );
+    if (baseUrl.isEmpty) return null;
+    final resolvedProviderName =
+        _providerName != _customProviderName &&
+            providerDefaultBaseUrl != null &&
+            (rawBaseUrl.isEmpty || baseUrl == providerDefaultBaseUrl)
+        ? _providerName
+        : _customProviderName;
     return _ModelOption(
       model: model,
-      providerName: _customProviderName,
+      providerName: resolvedProviderName,
       baseUrl: baseUrl,
     );
   }
@@ -556,35 +633,62 @@ final class _ModelOption {
 }
 
 const _customProviderName = 'Custom OpenAI Compatible';
+const _customModelOptionValue = '__custom_model__';
+const _customModelOptionLabel = 'Custom model... (自定义模型)';
 
 const _allModelOptions = [
   _ModelOption(
-    model: 'gpt-5.5',
+    model: 'gpt-6.3-astra',
     providerName: 'OpenAI Compatible',
     baseUrl: 'https://api.openai.com/v1',
   ),
   _ModelOption(
-    model: 'gpt-5.5-pro',
+    model: 'gpt-6.2-sol',
     providerName: 'OpenAI Compatible',
     baseUrl: 'https://api.openai.com/v1',
   ),
   _ModelOption(
-    model: 'deepseek-v4-flash',
+    model: 'gpt-6.1-terra',
     providerName: 'OpenAI Compatible',
-    baseUrl: 'https://api.deepseek.com/v1',
+    baseUrl: 'https://api.openai.com/v1',
+  ),
+  _ModelOption(
+    model: 'gpt-6-luna',
+    providerName: 'OpenAI Compatible',
+    baseUrl: 'https://api.openai.com/v1',
   ),
   _ModelOption(
     model: 'deepseek-v4-pro',
-    providerName: 'OpenAI Compatible',
+    providerName: 'DeepSeek',
     baseUrl: 'https://api.deepseek.com/v1',
   ),
   _ModelOption(
-    model: 'qwen3-max',
+    model: 'deepseek-v4.1-flash-1214',
+    providerName: 'DeepSeek',
+    baseUrl: 'https://api.deepseek.com/v1',
+  ),
+  _ModelOption(
+    model: 'deepseek-flash',
+    providerName: 'DeepSeek',
+    baseUrl: 'https://api.deepseek.com/v1',
+  ),
+  _ModelOption(
+    model: 'qwen4-max',
     providerName: 'Qwen / DashScope',
     baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
   ),
   _ModelOption(
-    model: 'qwen3-max-preview',
+    model: 'qwen3.7-max',
+    providerName: 'Qwen / DashScope',
+    baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
+  ),
+  _ModelOption(
+    model: 'qwen3.6-plus',
+    providerName: 'Qwen / DashScope',
+    baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
+  ),
+  _ModelOption(
+    model: 'qwen3.6-flash',
     providerName: 'Qwen / DashScope',
     baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
   ),
@@ -594,24 +698,19 @@ const _allModelOptions = [
     baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
   ),
   _ModelOption(
-    model: 'qwen3-coder-flash',
+    model: 'qwen3-coder-next',
     providerName: 'Qwen / DashScope',
     baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
   ),
   _ModelOption(
-    model: 'qwen3.5-plus',
-    providerName: 'Qwen / DashScope',
-    baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
+    model: 'glm-5.4',
+    providerName: 'Z.AI GLM',
+    baseUrl: 'https://api.z.ai/api/coding/paas/v4',
   ),
   _ModelOption(
-    model: 'qwen3.5-flash',
-    providerName: 'Qwen / DashScope',
-    baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
-  ),
-  _ModelOption(
-    model: 'qwen-plus-latest',
-    providerName: 'Qwen / DashScope',
-    baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
+    model: 'glm-5.3',
+    providerName: 'Z.AI GLM',
+    baseUrl: 'https://api.z.ai/api/coding/paas/v4',
   ),
   _ModelOption(
     model: 'glm-5.2',
@@ -619,42 +718,72 @@ const _allModelOptions = [
     baseUrl: 'https://api.z.ai/api/coding/paas/v4',
   ),
   _ModelOption(
-    model: 'gemini-3.5-flash',
+    model: 'glm-5.3-flash',
+    providerName: 'Z.AI GLM',
+    baseUrl: 'https://api.z.ai/api/coding/paas/v4',
+  ),
+  _ModelOption(
+    model: 'gemini-4-carbon',
     providerName: 'Google Gemini',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/',
   ),
   _ModelOption(
-    model: 'gemini-3.1-pro-preview',
+    model: 'gemini-4-neon',
     providerName: 'Google Gemini',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/',
   ),
   _ModelOption(
-    model: 'gemini-3.1-flash-lite',
+    model: 'gemini-4-hydrogen',
     providerName: 'Google Gemini',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/',
   ),
   _ModelOption(
-    model: 'gemini-3-flash-preview',
+    model: 'gemini-4-argon',
     providerName: 'Google Gemini',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/',
   ),
   _ModelOption(
-    model: 'claude-sonnet-4-6',
+    model: 'gemini-3.8-flash',
+    providerName: 'Google Gemini',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/',
+  ),
+  _ModelOption(
+    model: 'gemini-3.6-flash',
+    providerName: 'Google Gemini',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/',
+  ),
+  _ModelOption(
+    model: 'claude-opus-5-6',
     providerName: 'Anthropic',
     baseUrl: 'https://api.anthropic.com',
   ),
   _ModelOption(
-    model: 'claude-opus-4-8',
+    model: 'claude-sonnet-5-6',
     providerName: 'Anthropic',
     baseUrl: 'https://api.anthropic.com',
   ),
   _ModelOption(
-    model: 'claude-haiku-4-5',
+    model: 'claude-fable-5-2',
     providerName: 'Anthropic',
     baseUrl: 'https://api.anthropic.com',
   ),
   _ModelOption(
-    model: 'llama3.1:8b',
+    model: 'claude-haiku-5-5',
+    providerName: 'Anthropic',
+    baseUrl: 'https://api.anthropic.com',
+  ),
+  _ModelOption(
+    model: 'qwen3-coder:latest',
+    providerName: 'Ollama',
+    baseUrl: 'http://localhost:11434/v1',
+  ),
+  _ModelOption(
+    model: 'gemma4:26b',
+    providerName: 'Ollama',
+    baseUrl: 'http://localhost:11434/v1',
+  ),
+  _ModelOption(
+    model: 'llama3.3:latest',
     providerName: 'Ollama',
     baseUrl: 'http://localhost:11434/v1',
   ),

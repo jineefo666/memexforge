@@ -5,6 +5,7 @@ import 'package:flutter_openclaude/bridge/bridge_client.dart';
 import 'package:flutter_openclaude/bridge/bridge_transport.dart';
 import 'package:flutter_openclaude/main.dart';
 import 'package:flutter_openclaude/workbench/bridge_process_launcher.dart';
+import 'package:flutter_openclaude/workbench/secret_store.dart';
 import 'package:flutter_openclaude/workbench/workbench_persistence.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -65,6 +66,7 @@ void main() {
     await tester.pumpWidget(
       OpenClaudeApp(
         createBridgeClient: (_) => BridgeClient(FakeBridgeTransport()),
+        secretStore: MemorySecretStore(),
       ),
     );
 
@@ -90,6 +92,7 @@ void main() {
         },
         bridgeProcessLauncher: launcher,
         persistenceStore: MemoryWorkbenchPersistenceStore(),
+        secretStore: MemorySecretStore(),
         autoStartBridge: true,
       ),
     );

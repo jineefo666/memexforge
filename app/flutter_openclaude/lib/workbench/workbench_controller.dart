@@ -10,6 +10,7 @@ import 'app_branding.dart';
 import 'bridge_process_launcher.dart';
 import 'project_directory_picker.dart';
 import 'execution_reducer.dart';
+import 'secret_store.dart';
 import 'workbench_models.dart';
 import 'workbench_persistence.dart';
 
@@ -58,6 +59,9 @@ class WorkbenchController extends ChangeNotifier {
     ProjectDirectoryPicker? projectDirectoryPicker,
     WorkbenchState? initialState,
     WorkbenchPersistenceStore? persistenceStore,
+    SecretStore? secretStore,
+    Duration streamNotifyThrottle = const Duration(milliseconds: 33),
+    Duration persistenceDebounce = const Duration(milliseconds: 500),
   }) : _bridgeClient = bridgeClient,
        _createBridgeClient = createBridgeClient,
        _bridgeProcessLauncher = bridgeProcessLauncher,
@@ -65,6 +69,9 @@ class WorkbenchController extends ChangeNotifier {
        _scheduleDelayedTask = scheduleDelayedTask ?? Timer.new,
        _projectDirectoryPicker = projectDirectoryPicker,
        _persistenceStore = persistenceStore,
+       _secretStore = secretStore,
+       _streamNotifyThrottle = streamNotifyThrottle,
+       _persistenceDebounce = persistenceDebounce,
        _state = initialState ?? createInitialWorkbenchState() {
     _rememberActiveMessages();
     final bridgeClient = _bridgeClient;
@@ -80,9 +87,16 @@ class WorkbenchController extends ChangeNotifier {
   final DelayedTaskScheduler _scheduleDelayedTask;
   final ProjectDirectoryPicker? _projectDirectoryPicker;
   final WorkbenchPersistenceStore? _persistenceStore;
+  final SecretStore? _secretStore;
+  final Duration _streamNotifyThrottle;
+  final Duration _persistenceDebounce;
   StreamSubscription<BridgeServerMessage>? _bridgeSubscription;
   Timer? _bridgeReconnectTimer;
   Timer? _bridgeFirstResponseTimer;
+  Timer? _streamNotifyTimer;
+  var _hasPendingStreamNotify = false;
+  Timer? _persistDebounceTimer;
+  var _hasPendingPersist = false;
   var _disposed = false;
   _PendingBridgeStart? _pendingBridgeStart;
   WorkbenchState _state;
@@ -109,6 +123,7 @@ class WorkbenchController extends ChangeNotifier {
   String? _activeMcpServersListRequestId;
   String? _streamingAssistantMessageId;
   String _streamingAssistantText = '';
+  String _streamingAssistantThinking = '';
   final _learningUpsertRequestIds = <String, String>{};
 
   WorkbenchState get state => _state;
@@ -148,6 +163,25 @@ class WorkbenchController extends ChangeNotifier {
       _apiKeysByRoute
         ..clear()
         ..addAll(restored.apiKeysByRoute);
+      final secretStore = _secretStore;
+      if (secretStore != null && restored.apiKeysByRoute.isNotEmpty) {
+        // Migrate legacy plaintext keys into SecretStore and clear them from JSON snapshot.
+        for (final entry in restored.apiKeysByRoute.entries) {
+          await secretStore.write(entry.key, entry.value);
+        }
+      }
+      if (secretStore != null) {
+        final primaryRoute = _routeKeyForProvider(restored.provider);
+        final savedPrimary = await secretStore.read(primaryRoute);
+        if (savedPrimary != null && savedPrimary.isNotEmpty) {
+          _apiKeysByRoute[primaryRoute] = savedPrimary;
+        }
+        final visionRoute = _routeKeyForVisionProvider(restored.visionProvider);
+        final savedVision = await secretStore.read(visionRoute);
+        if (savedVision != null && savedVision.isNotEmpty) {
+          _apiKeysByRoute[visionRoute] = savedVision;
+        }
+      }
       _messagesBySessionId
         ..clear()
         ..addAll(restored.messagesBySessionId);
@@ -334,6 +368,13 @@ class WorkbenchController extends ChangeNotifier {
         route.contains('janus') ||
         route.contains('omni') ||
         route.contains('gpt-4o') ||
+        route.contains('gpt-5') ||
+        route.contains('gpt-6') ||
+        route.contains('qwen4-max') ||
+        route.contains('qwen3.6-plus') ||
+        route.contains('deepseek-flash') ||
+        route.contains('deepseek-v4-flash') ||
+        route.contains('deepseek-v4.1-flash') ||
         route.contains('gemini') ||
         route.contains('claude');
   }
@@ -342,6 +383,8 @@ class WorkbenchController extends ChangeNotifier {
     return route.contains('deepseek') ||
         route.contains('coder') ||
         route.contains('glm-5.2') ||
+        route.contains('glm-5.3') ||
+        route.contains('glm-5.4') ||
         route.contains('api.z.ai/api/coding');
   }
 
@@ -1401,6 +1444,12 @@ $request
     );
     notifyListeners();
     _persistState();
+    unawaited(
+      _hydrateSecretForRoute(
+        _routeKeyForProvider(nextProvider),
+        isVision: false,
+      ),
+    );
   }
 
   void updateVisionProvider(VisionProviderSettings provider) {
@@ -1410,12 +1459,50 @@ $request
     );
     notifyListeners();
     _persistState();
+    unawaited(
+      _hydrateSecretForRoute(
+        _routeKeyForVisionProvider(provider),
+        isVision: true,
+      ),
+    );
+  }
+
+  Future<void> _hydrateSecretForRoute(
+    String routeKey, {
+    required bool isVision,
+  }) async {
+    final secretStore = _secretStore;
+    if (secretStore == null) return;
+    if (_apiKeysByRoute[routeKey]?.isNotEmpty == true) return;
+    final saved = await secretStore.read(routeKey);
+    if (_disposed || saved == null || saved.isEmpty) return;
+    _apiKeysByRoute[routeKey] = saved;
+    if (!isVision &&
+        _routeKeyForProvider(_state.provider) == routeKey &&
+        !_state.provider.apiKeyConfigured) {
+      _state = _state.copyWith(
+        provider: _state.provider.copyWith(apiKeyConfigured: true),
+      );
+      notifyListeners();
+    } else if (isVision &&
+        _routeKeyForVisionProvider(_state.visionProvider) == routeKey &&
+        !_state.visionProvider.apiKeyConfigured) {
+      _state = _state.copyWith(
+        visionProvider: _state.visionProvider.copyWith(apiKeyConfigured: true),
+      );
+      notifyListeners();
+    }
   }
 
   void submitApiKey(String apiKey) {
     final trimmedApiKey = apiKey.trim();
     if (trimmedApiKey.isEmpty) return;
-    _apiKeysByRoute[_routeKeyForProvider(_state.provider)] = trimmedApiKey;
+    final routeKey = _routeKeyForProvider(_state.provider);
+    _apiKeysByRoute[routeKey] = trimmedApiKey;
+    final secretStore = _secretStore;
+    if (secretStore != null) {
+      unawaited(secretStore.write(routeKey, trimmedApiKey));
+    }
     _state = _state.copyWith(
       provider: _state.provider.copyWith(apiKeyConfigured: true),
       inspector: const InspectorSelection(kind: InspectorKind.settings),
@@ -1741,6 +1828,7 @@ $request
       case BridgeErrorMessage():
         _handleBridgeErrorMessage(message);
       case BridgeClosedMessage():
+        _cancelThrottledStreamNotify();
         _activeRequestId = null;
         _resetActiveStreamCounters();
         _resetStreamingAssistantDraft();
@@ -1754,7 +1842,38 @@ $request
           ),
         );
     }
+    if (message is BridgeSdkMessage &&
+        message.message['type'] == 'stream_event' &&
+        _streamNotifyThrottle > Duration.zero) {
+      _scheduleThrottledStreamNotify();
+      return;
+    }
+    _cancelThrottledStreamNotify();
     notifyListeners();
+  }
+
+  void _scheduleThrottledStreamNotify() {
+    if (_disposed) return;
+    if (_streamNotifyTimer == null) {
+      // Leading-edge flush so first streamed token renders with 0ms delay.
+      notifyListeners();
+      _hasPendingStreamNotify = false;
+      _streamNotifyTimer = _scheduleDelayedTask(_streamNotifyThrottle, () {
+        _streamNotifyTimer = null;
+        if (_hasPendingStreamNotify && !_disposed) {
+          _hasPendingStreamNotify = false;
+          notifyListeners();
+        }
+      });
+      return;
+    }
+    _hasPendingStreamNotify = true;
+  }
+
+  void _cancelThrottledStreamNotify() {
+    _streamNotifyTimer?.cancel();
+    _streamNotifyTimer = null;
+    _hasPendingStreamNotify = false;
   }
 
   void _handleTurnTimelineMessage(BridgeTurnTimelineMessage message) {
@@ -2228,6 +2347,10 @@ $request
     final redactedMessage = _redactSensitiveText(message.message);
     if (isConnected) {
       _apiKeysByRoute[request.routeKey] = request.apiKey;
+      final secretStore = _secretStore;
+      if (secretStore != null) {
+        unawaited(secretStore.write(request.routeKey, request.apiKey));
+      }
     }
     final isVision = target == _ProviderConnectionTarget.vision;
     _state = _state.copyWith(
@@ -2777,7 +2900,11 @@ $request
 
     if (type == 'stream_event') {
       _activeStreamEventCount += 1;
-      if (_isThinkingDeltaFromSdkStreamEvent(payload)) {
+      final thinkingDelta = _thinkingDeltaFromSdkStreamEvent(payload);
+      if (thinkingDelta.isNotEmpty) {
+        _activeStreamThinkingDeltaCount += 1;
+        _upsertStreamingAssistantThinking(thinkingDelta);
+      } else if (_isThinkingDeltaFromSdkStreamEvent(payload)) {
         _activeStreamThinkingDeltaCount += 1;
       }
       final textDelta = _textDeltaFromSdkStreamEvent(payload);
@@ -2807,7 +2934,7 @@ $request
       _activeRequestId = null;
       _resetActiveStreamCounters();
       _resetStreamingAssistantDraft();
-      _persistState();
+      _persistState(immediate: false);
       _requestContextLearning();
     }
   }
@@ -2821,6 +2948,7 @@ $request
   void _resetStreamingAssistantDraft() {
     _streamingAssistantMessageId = null;
     _streamingAssistantText = '';
+    _streamingAssistantThinking = '';
   }
 
   List<DiagnosticLogEntry> _streamingDiagnosticLogsForCompletedTurn() {
@@ -2855,6 +2983,32 @@ $request
     if (delta is! Map) return false;
     final deltaMap = Map<String, dynamic>.from(delta);
     return deltaMap['type'] == 'thinking_delta';
+  }
+
+  String _thinkingDeltaFromSdkStreamEvent(Map<String, dynamic> payload) {
+    final event = payload['event'];
+    if (event is! Map) return '';
+    final eventMap = Map<String, dynamic>.from(event);
+    if (eventMap['type'] != 'content_block_delta') return '';
+    final delta = eventMap['delta'];
+    if (delta is! Map) return '';
+    final deltaMap = Map<String, dynamic>.from(delta);
+    if (deltaMap['type'] != 'thinking_delta') return '';
+    return deltaMap['thinking']?.toString() ?? '';
+  }
+
+  void _upsertStreamingAssistantThinking(String delta) {
+    if (delta.isEmpty) return;
+    final messageId = _streamingAssistantMessageId ?? _nextMessageId();
+    _streamingAssistantMessageId = messageId;
+    _streamingAssistantThinking = '$_streamingAssistantThinking$delta';
+    _state = _state.copyWith(
+      messages: _upsertAssistantMessage(
+        messageId: messageId,
+        content: _streamingAssistantText,
+        thinkingContent: _streamingAssistantThinking,
+      ),
+    );
   }
 
   String _textDeltaFromSdkStreamEvent(Map<String, dynamic> payload) {
@@ -2912,6 +3066,9 @@ $request
       messages: _upsertAssistantMessage(
         messageId: messageId,
         content: mergedText,
+        thinkingContent: _streamingAssistantThinking.isEmpty
+            ? null
+            : _streamingAssistantThinking,
       ),
     );
   }
@@ -2941,15 +3098,21 @@ $request
     final hasVisibleContent = content.trim().isNotEmpty;
     final messageId = _streamingAssistantMessageId;
     if (messageId != null) {
-      final nextContent = hasVisibleContent ? content : _streamingAssistantText;
+      final candidateContent = hasVisibleContent
+          ? content
+          : _streamingAssistantText;
+      final nextContent = candidateContent.trim().isNotEmpty
+          ? candidateContent
+          : _emptyVisibleAssistantResponseMessage();
       _state = _state.copyWith(
-        messages: nextContent.trim().isEmpty
-            ? _state.messages
-            : _upsertAssistantMessage(
-                messageId: messageId,
-                content: nextContent,
-                tokenUsage: tokenUsage,
-              ),
+        messages: _upsertAssistantMessage(
+          messageId: messageId,
+          content: nextContent,
+          tokenUsage: tokenUsage,
+          thinkingContent: _streamingAssistantThinking.isEmpty
+              ? null
+              : _streamingAssistantThinking,
+        ),
         diagnosticLogs: diagnosticLogs,
         isStreaming: false,
         toolRuns: _clearRunningToolRuns(),
@@ -2988,6 +3151,7 @@ $request
     required String messageId,
     required String content,
     ChatTokenUsage? tokenUsage,
+    String? thinkingContent,
   }) {
     var replaced = false;
     final messages = [
@@ -2997,6 +3161,7 @@ $request
             message,
             content: content,
             tokenUsage: tokenUsage,
+            thinkingContent: thinkingContent,
           )
         else
           message,
@@ -3016,6 +3181,7 @@ $request
         content: content,
         timestampLabel: 'Now',
         tokenUsage: tokenUsage,
+        thinkingContent: thinkingContent,
       ),
     ];
   }
@@ -3024,6 +3190,7 @@ $request
     ChatMessage message, {
     required String content,
     ChatTokenUsage? tokenUsage,
+    String? thinkingContent,
   }) {
     return ChatMessage(
       id: message.id,
@@ -3032,6 +3199,7 @@ $request
       timestampLabel: message.timestampLabel,
       attachments: message.attachments,
       tokenUsage: tokenUsage ?? message.tokenUsage,
+      thinkingContent: thinkingContent ?? message.thinkingContent,
     );
   }
 
@@ -3083,11 +3251,26 @@ $request
     ];
   }
 
-  void _persistState() {
+  void _persistState({bool immediate = true}) {
     final store = _persistenceStore;
     if (store == null) return;
     _rememberActiveMessages();
-    unawaited(_savePersistedState(store));
+    if (immediate || _persistenceDebounce <= Duration.zero) {
+      _persistDebounceTimer?.cancel();
+      _persistDebounceTimer = null;
+      _hasPendingPersist = false;
+      unawaited(_savePersistedState(store));
+      return;
+    }
+    _hasPendingPersist = true;
+    _persistDebounceTimer?.cancel();
+    _persistDebounceTimer = Timer(_persistenceDebounce, () {
+      _persistDebounceTimer = null;
+      if (_hasPendingPersist) {
+        _hasPendingPersist = false;
+        unawaited(_savePersistedState(store));
+      }
+    });
   }
 
   void _rememberActiveMessages() {
@@ -3601,6 +3784,16 @@ $request
   @override
   void dispose() {
     _disposed = true;
+    _cancelThrottledStreamNotify();
+    if (_hasPendingPersist && _persistenceStore != null) {
+      _persistDebounceTimer?.cancel();
+      _persistDebounceTimer = null;
+      _hasPendingPersist = false;
+      unawaited(_savePersistedState(_persistenceStore));
+    } else {
+      _persistDebounceTimer?.cancel();
+      _persistDebounceTimer = null;
+    }
     _cancelScheduledBridgeReconnect();
     _cancelBridgeFirstResponseWatchdog();
     unawaited(_bridgeSubscription?.cancel());

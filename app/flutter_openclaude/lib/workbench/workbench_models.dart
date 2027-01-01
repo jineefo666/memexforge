@@ -90,6 +90,7 @@ final class ChatMessage {
     required this.timestampLabel,
     this.attachments = const [],
     this.tokenUsage,
+    this.thinkingContent,
   });
 
   final String id;
@@ -98,6 +99,7 @@ final class ChatMessage {
   final String timestampLabel;
   final List<ChatAttachment> attachments;
   final ChatTokenUsage? tokenUsage;
+  final String? thinkingContent;
 }
 
 final class ChatSendRequest {
@@ -1104,7 +1106,7 @@ WorkbenchState createInitialWorkbenchState() {
     diagnosticsReportCopyStatus: DiagnosticsReportCopyStatus.idle,
     provider: const ProviderSettings(
       providerName: 'OpenAI Compatible',
-      modelName: 'gpt-5.5',
+      modelName: 'gpt-6.3-astra',
       baseUrl: 'https://api.openai.com/v1',
       bridgeUrl: bridgeUrl,
       apiKeyConfigured: false,

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
@@ -40,10 +41,12 @@ final class DesktopBridgeProcessLauncher implements BridgeProcessLauncher {
     final traceDir = defaultAgentEvalTraceDirectory(
       environment: Platform.environment,
     );
+    final bridgeToken = _generateBridgeToken();
     final environment = appBridgeLaunchEnvironment(
       baseEnvironment: Platform.environment,
       host: host,
       port: port,
+      bridgeToken: bridgeToken,
       agentEvalTraceEnabled: agentEvalTraceEnabled,
       traceDir: traceDir,
     );
@@ -53,15 +56,22 @@ final class DesktopBridgeProcessLauncher implements BridgeProcessLauncher {
       mode: ProcessStartMode.detachedWithStdio,
       environment: environment,
     );
+    final authenticatedUrl = 'ws://$host:$port?token=$bridgeToken';
     return BridgeProcessStartResult(
       started: true,
       message: agentEvalTraceEnabled
           ? 'Started app-bridge on ws://$host:$port. Trace: $traceDir.'
           : 'Started app-bridge on ws://$host:$port.',
-      bridgeUrl: 'ws://$host:$port',
+      bridgeUrl: authenticatedUrl,
       pid: process.pid,
     );
   }
+}
+
+String _generateBridgeToken() {
+  final random = Random.secure();
+  final bytes = List<int>.generate(32, (_) => random.nextInt(256));
+  return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
 }
 
 @visibleForTesting
@@ -69,6 +79,7 @@ Map<String, String> appBridgeLaunchEnvironment({
   required Map<String, String> baseEnvironment,
   required String host,
   required String port,
+  String? bridgeToken,
   required bool agentEvalTraceEnabled,
   required String traceDir,
 }) {
@@ -85,6 +96,8 @@ Map<String, String> appBridgeLaunchEnvironment({
     if (path.isNotEmpty) pathKey: path,
     'APP_BRIDGE_HOST': host,
     'APP_BRIDGE_PORT': port,
+    if (bridgeToken != null && bridgeToken.isNotEmpty)
+      'OPENCLAUDE_BRIDGE_TOKEN': bridgeToken,
     if (agentEvalTraceEnabled) ...{
       'OPENCLAUDE_AGENT_EVAL_TRACE': '1',
       'OPENCLAUDE_AGENT_EVAL_TRACE_DIR': traceDir,

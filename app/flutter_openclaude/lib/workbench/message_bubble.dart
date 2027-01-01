@@ -115,6 +115,15 @@ class _MessageBubbleState extends State<MessageBubble> {
                         ],
                       ),
                       const SizedBox(height: 8),
+                      if (!isUser &&
+                          widget.message.thinkingContent != null &&
+                          widget.message.thinkingContent!.trim().isNotEmpty) ...[
+                        _ThinkingSection(
+                          key: ValueKey('message-thinking-${widget.message.id}'),
+                          content: widget.message.thinkingContent!,
+                        ),
+                        const SizedBox(height: 8),
+                      ],
                       if (isUser)
                         SelectionArea(
                           child: Text(widget.message.content),
@@ -277,4 +286,53 @@ String _formatTokenCount(int value) {
     if (remaining > 1 && remaining % 3 == 1) buffer.write(',');
   }
   return buffer.toString();
+}
+
+class _ThinkingSection extends StatelessWidget {
+  const _ThinkingSection({super.key, required this.content});
+
+  final String content;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Theme(
+        data: theme.copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          tilePadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
+          childrenPadding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+          dense: true,
+          initiallyExpanded: false,
+          leading: Icon(
+            Icons.psychology_outlined,
+            size: 16,
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+          title: Text(
+            'Thinking (${content.length} chars)',
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          children: [
+            Align(
+              alignment: Alignment.centerLeft,
+              child: SelectableText(
+                content,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

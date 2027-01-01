@@ -36,6 +36,7 @@ Map<String, dynamic> encodePersistedWorkbenchState({
   required WorkbenchState state,
   required Map<String, String> apiKeysByRoute,
   Map<String, List<ChatMessage>>? messagesBySessionId,
+  bool includeApiKeys = false,
 }) {
   final persistedMessagesBySessionId =
       messagesBySessionId ?? {state.activeSessionId: state.messages};
@@ -74,7 +75,8 @@ Map<String, dynamic> encodePersistedWorkbenchState({
       'baseUrl': state.visionProvider.baseUrl,
       'apiKeyConfigured': state.visionProvider.apiKeyConfigured,
     },
-    'apiKeysByRoute': Map<String, String>.from(apiKeysByRoute),
+    if (includeApiKeys)
+      'apiKeysByRoute': Map<String, String>.from(apiKeysByRoute),
     'personal': {
       'displayName': state.personal.displayName,
       'defaultWorkingDirectory': state.personal.defaultWorkingDirectory,

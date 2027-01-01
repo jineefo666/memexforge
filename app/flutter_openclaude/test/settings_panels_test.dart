@@ -31,25 +31,40 @@ void main() {
     expect(find.text('Bridge URL'), findsNothing);
     expect(find.byKey(const ValueKey('bridge-url-field')), findsNothing);
     expect(find.text('Custom base URL'), findsOneWidget);
-    expect(find.text('gpt-5.5'), findsOneWidget);
+    expect(find.text('gpt-6.3-astra'), findsOneWidget);
+    expect(find.text('gpt-5.5'), findsNothing);
     expect(find.text('gpt-4.1'), findsNothing);
     expect(find.text('gpt-4o'), findsNothing);
     expect(find.text('glm-5.1'), findsNothing);
     expect(find.text('qwen2.5-coder:7b'), findsNothing);
+    expect(find.text('gemini-3.5-flash'), findsNothing);
+    expect(find.text('claude-opus-4-8'), findsNothing);
+    expect(find.text('llama3.1:8b'), findsNothing);
     expect(find.text('google/gemini-3.1-flash-lite-preview'), findsNothing);
     expect(find.byIcon(Icons.lock_outline), findsOneWidget);
     expect(find.text('API key not configured'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('provider-dropdown')));
     await tester.pumpAndSettle();
+    expect(find.text('DeepSeek'), findsOneWidget);
     expect(find.text('Qwen / DashScope'), findsOneWidget);
     expect(find.text('Z.AI GLM'), findsOneWidget);
     expect(find.text('Google Gemini'), findsOneWidget);
+    expect(find.text('Anthropic'), findsOneWidget);
+    await tester.tap(find.text('DeepSeek'));
+    await tester.pumpAndSettle();
+
+    expect(changed?.providerName, 'DeepSeek');
+    expect(changed?.modelName, 'deepseek-v4-pro');
+    expect(changed?.baseUrl, 'https://api.deepseek.com/v1');
+
+    await tester.tap(find.byKey(const ValueKey('provider-dropdown')));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Qwen / DashScope'));
     await tester.pumpAndSettle();
 
     expect(changed?.providerName, 'Qwen / DashScope');
-    expect(changed?.modelName, 'qwen3-max');
+    expect(changed?.modelName, 'qwen4-max');
     expect(
       changed?.baseUrl,
       'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
@@ -58,6 +73,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('model-dropdown')));
     await tester.pumpAndSettle();
     expect(find.text('qwen3-coder-plus'), findsOneWidget);
+    expect(find.text('Custom model... (自定义模型)'), findsOneWidget);
     expect(find.text('qwen2.5-coder:7b'), findsNothing);
     await tester.tap(find.text('qwen3-coder-plus'));
     await tester.pumpAndSettle();
@@ -75,8 +91,17 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(changed?.providerName, 'Z.AI GLM');
-    expect(changed?.modelName, 'glm-5.2');
+    expect(changed?.modelName, 'glm-5.4');
     expect(changed?.baseUrl, 'https://api.z.ai/api/coding/paas/v4');
+
+    await tester.tap(find.byKey(const ValueKey('provider-dropdown')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Anthropic'));
+    await tester.pumpAndSettle();
+
+    expect(changed?.providerName, 'Anthropic');
+    expect(changed?.modelName, 'claude-opus-5-6');
+    expect(changed?.baseUrl, 'https://api.anthropic.com');
 
     await tester.tap(find.byKey(const ValueKey('provider-dropdown')));
     await tester.pumpAndSettle();
@@ -84,7 +109,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(changed?.providerName, 'Google Gemini');
-    expect(changed?.modelName, 'gemini-3.5-flash');
+    expect(changed?.modelName, 'gemini-4-carbon');
     expect(
       changed?.baseUrl,
       'https://generativelanguage.googleapis.com/v1beta/openai/',
@@ -99,7 +124,7 @@ void main() {
 
     expect(connectionRequest?.apiKey, 'sk-test-secret');
     expect(connectionRequest?.providerName, 'Google Gemini');
-    expect(connectionRequest?.modelName, 'gemini-3.5-flash');
+    expect(connectionRequest?.modelName, 'gemini-4-carbon');
     expect(
       connectionRequest?.baseUrl,
       'https://generativelanguage.googleapis.com/v1beta/openai/',
@@ -185,6 +210,60 @@ void main() {
     expect(connectionRequest?.baseUrl, 'https://provider.example/v1');
     expect(connectionRequest?.apiKey, 'sk-custom-secret');
   });
+
+  testWidgets(
+    'provider settings supports custom model option from model dropdown',
+    (tester) async {
+      ProviderSettings? changed;
+      ProviderConnectionRequest? connectionRequest;
+      final settings = createInitialWorkbenchState().provider;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ProviderSettingsPanel(
+              settings: settings,
+              onChanged: (value) => changed = value,
+              onTestConnection: (request) => connectionRequest = request,
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.byKey(const ValueKey('provider-dropdown')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Anthropic'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('model-dropdown')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Custom model... (自定义模型)'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const ValueKey('custom-model-field')),
+        'claude-custom-preview',
+      );
+      await tester.tap(find.byTooltip('Use custom endpoint'));
+      await tester.pumpAndSettle();
+
+      expect(changed?.providerName, 'Anthropic');
+      expect(changed?.modelName, 'claude-custom-preview');
+      expect(changed?.baseUrl, 'https://api.anthropic.com');
+
+      await tester.enterText(
+        find.byKey(const ValueKey('api-key-field')),
+        'sk-ant-custom',
+      );
+      await tester.tap(find.byTooltip('Test connection'));
+      await tester.pumpAndSettle();
+
+      expect(connectionRequest?.providerName, 'Anthropic');
+      expect(connectionRequest?.modelName, 'claude-custom-preview');
+      expect(connectionRequest?.baseUrl, 'https://api.anthropic.com');
+      expect(connectionRequest?.apiKey, 'sk-ant-custom');
+    },
+  );
 
   testWidgets('provider settings supports custom vision model', (tester) async {
     VisionProviderSettings? changed;

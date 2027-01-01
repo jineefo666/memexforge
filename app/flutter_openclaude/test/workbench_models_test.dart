@@ -11,7 +11,7 @@ void main() {
     expect(state.sessions, isNotEmpty);
     expect(state.activeSessionId, state.sessions.first.id);
     expect(state.provider.providerName, isNotEmpty);
-    expect(state.provider.modelName, 'gpt-5.5');
+    expect(state.provider.modelName, 'gpt-6.3-astra');
     expect(state.provider.baseUrl, 'https://api.openai.com/v1');
     expect(state.visionProvider.enabled, isFalse);
     expect(state.personal.displayName, isNotEmpty);
@@ -71,10 +71,10 @@ void main() {
   test('settings copyWith keeps unchanged values', () {
     final state = createInitialWorkbenchState();
 
-    final provider = state.provider.copyWith(modelName: 'gpt-5.5-pro');
+    final provider = state.provider.copyWith(modelName: 'gpt-6.2-sol');
     final personal = state.personal.copyWith(displayName: 'Jinee');
 
-    expect(provider.modelName, 'gpt-5.5-pro');
+    expect(provider.modelName, 'gpt-6.2-sol');
     expect(provider.providerName, state.provider.providerName);
     expect(personal.displayName, 'Jinee');
     expect(

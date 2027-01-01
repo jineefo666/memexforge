@@ -160,10 +160,14 @@ Future<String?> _safeImageBase64(
   XFile file, {
   required int knownSizeBytes,
 }) async {
-  if (knownSizeBytes > _maxInlineImageAttachmentBytes) return null;
+  if (knownSizeBytes <= 0 || knownSizeBytes > _maxInlineImageAttachmentBytes) {
+    return null;
+  }
   try {
     final bytes = await file.readAsBytes();
-    if (bytes.length > _maxInlineImageAttachmentBytes) return null;
+    if (bytes.isEmpty || bytes.length > _maxInlineImageAttachmentBytes) {
+      return null;
+    }
     return base64Encode(bytes);
   } catch (_) {
     return null;
